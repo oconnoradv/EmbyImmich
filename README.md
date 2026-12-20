@@ -1,140 +1,75 @@
+<p align="center">
+  <img src="docs/images/EmbyImmichHeader.svg" alt="One-way Immich-to-Emby delivery: multicolor flower, photo transfer and green Emby receiver" width="190" height="72" />
+</p>
+
 # EmbyImmich
 
-> **Planning stub:** This project is not implemented. Capabilities and
-> compatibility described below are goals, not available features.
+EmbyImmich is an Emby Server plugin for browsing Immich photo and video albums in Emby. The integration is **one-way and read-only**: it never changes Immich albums or originals.
 
-EmbyImmich is a proposed Emby Server plugin that lets Emby display photos and
-videos organized in Immich. Immich remains the source of truth: the plugin
-only reads from Immich and never creates, changes, or deletes Immich assets,
-albums, metadata, or other resources. Synchronization is one-way:
-**Immich -> Emby**.
+## Choose how albums appear in Emby
 
-The design uses [EmbyTuneIn](https://github.com/oconnoradv/EmbyTuneIn), and
-especially its
-[enhanced prerelease](https://github.com/oconnoradv/EmbyTuneIn/tree/v1.2.10-music-refresh-resilience-rc.5.13),
-as a model for the Emby plugin structure, control panel, configurable
-browsing, refresh controls, and operational diagnostics. It does not assume
-that TuneIn's audio-channel or experimental import behavior works unchanged
-for photos.
+| Mode | What it does |
+| --- | --- |
+| **Direct** | Streams originals from Immich and caches photo previews and video thumbnails in Emby. Original-media handoffs are administrator-only. |
+| **Export** | Downloads managed copies to a dedicated folder for Emby to scan. Supports scheduled refresh and optional conversion of incompatible videos. |
 
-## Intended delivery modes
+Choose either or both modes per album. Normal refresh fills missing artwork for Direct photos and videos and Export videos without replacing custom artwork. Both libraries have distinct default covers.
 
-Administrators should be able to choose either or both modes:
+**Authentication requirement:** Users sign in to Emby and must be authorized for the library. They do not need an Immich session or individual Immich credentials: only the Emby server uses the designated read-only API key. Direct is restricted to administrators; Export follows its configured Emby library permissions.
 
-1. **Serve through Emby:** Browse Immich albums in an Emby channel and display
-   photos or play videos through Emby. The Emby server retrieves media from
-   Immich; clients do not need Immich credentials. Persistent full-size media
-   copies are not required, although bounded caches may be used.
-2. **Generate Emby media folders:** Create a plugin-managed folder tree from
-   selected Immich albums for Emby to scan as photo and video libraries. The
-   initial proposed strategy is to download copies to a designated output
-   location; this requires disk space but no shared access to Immich's
-   filesystem. Shared-storage links are a possible later optimization and
-   require separate platform, permissions, and container-path validation.
+**Known Emby limitation (low concern on a trusted network):** Emby's native image API can serve cached artwork without sign-in to anyone who can reach the server. This also occurs with ordinary Emby libraries and is not specific to EmbyImmich or Immich authentication. Exposure of private artwork depends on server reachability; the same low concern should not be assumed on an untrusted or publicly accessible network.
 
-In both modes, Immich organization drives the Emby view. Emby-side changes do
-not update Immich. Copies are derived output, not a backup or replacement for
-Immich's originals and database.
+## Install and set up
 
-## Scope and terminology
+1. Stop Emby Server, copy `EmbyImmich.dll` into its `plugins` directory, then restart Emby.
+2. In Immich, open **Account Settings > API Keys** and create a read-only key with `album.read`, `asset.read`, `asset.view` and `asset.download` permissions. Names may vary by Immich version; do not grant write permissions.
+3. Unlock the plugin settings and save the Immich server URL (without `/api`) and API key. Use HTTPS where available.
+4. Select albums and delivery modes. If using Export, choose a dedicated output directory writable by the Emby server and configure library access in Emby.
+5. Follow the **Initial setup checklist**. Each section has embedded **Guidance** and field information notes; saving locks settings again.
+6. Refresh each selected channel, or use **Refresh Both** to run Export and then Direct.
 
-- Start with albums accessible to a dedicated Immich account, including
-  albums shared with that account, with administrator-selected inclusion.
-- Immich albums are curated collections. Immich external libraries are a
-  different concept: the
-  [external libraries API](https://api.immich.app/endpoints/libraries/getAllLibraries)
-  is admin-only. Do not require admin access for the album-first release.
-  Explore external libraries and timeline or folder views separately.
-- Support photos and videos, album artwork, capture dates, and stable asset and
-  album identifiers. An asset may appear in multiple albums.
-- Do not promise that Immich edits, album sort order, favorites, people, tags,
-  permissions, or other metadata will automatically map to Emby. Define and
-  test the mapping explicitly. No Immich editing or two-way sync is planned.
+## Refresh, cleanup and support
 
-## Implementation plan
+- **Refresh:** Export and Direct report separate results. Cancelling keeps completed work; cancelling Export pauses its schedule until you resume. Manual Export asks before converting incompatible videos; scheduled Export skips them. Approved conversions run in the background using Emby's configured FFmpeg and replace only managed Export copies, never Immich originals.
+- **Cleanup:** Disabling an album stops delivery and keeps its saved entry. Deleting an album removes its saved entry and managed Emby content after confirmation. **Reset Immich Libraries** preserves settings by default, with an explicit option to remove managed content and its saved selections. Modified and unmanaged files are protected.
+- **Report an issue:** Choose **Report a problem** or **Request an enhancement** in Support and describe it. **Report this failure** beside a failed refresh includes sanitized failure context without requiring manual fields. Review the displayed issue, confirm the review, then choose **Open GitHub issue**. Additional details, copying and JSON downloads are optional. Long reports open a compact prefilled issue while preserving the full report locally. A reviewed direct link is available if a new tab does not appear or sign-in loses the draft. Keep the Emby page open: reviewed reports survive panel pauses, but not browser reloads. Sign in and submit on GitHub yourself; nothing uploads or submits automatically. Automatic diagnostics exclude keys, private URLs, local paths, album/asset names and raw logs. Review your own text for personal information before sharing.
+- **About:** The link below the plugin version opens the [EmbyImmich GitHub repository](https://github.com/oconnoradv/EmbyImmich).
 
-### 1. Validate the Emby integration
+## Testing
 
-- Build a minimal channel with an album, a photo, and a video. Verify image
-  display, slideshow navigation, and video playback in the target Emby server
-  and clients. Emby's
-  [channel media types](https://dev.emby.media/reference/pluginapi/MediaBrowser.Model.Channels.ChannelMediaType.html)
-  include Photo, but client behavior must be confirmed.
-- Independently verify how Emby scans generated photo and video folders,
-  including mixed-media albums, refresh behavior, and whether separate photo
-  and video library roots are needed.
-- If channel photos do not provide the desired experience, investigate a
-  native photo-library integration before choosing a final architecture.
-  Record supported server, SDK, and client versions from actual tests.
+### Live-server and accessibility checks
 
-### 2. Establish read-only Immich access
+The following results are **user-reported** and do not establish complete scenario, browser or client coverage.
 
-- Add an Immich API client configured with a server URL and a dedicated
-  read-only API key with the minimum permissions required for the selected
-  features. Include a connection and permissions test.
-- Use supported Immich APIs for albums, assets, thumbnails, and video; respect
-  API version differences, pagination where supported, cancellation, bounded
-  concurrency, and actionable error reporting. Never invoke write endpoints.
-- Treat the account's accessible assets as the maximum visibility boundary.
-  Administrators must explicitly decide which albums and Emby users may access
-  them. A shared Immich account does not reproduce per-user Immich permissions.
+**Tested**
 
-### 3. Serve content through Emby
+- Linux server with Windows 10 and 11 clients.
+- Screen-reader testing completed.
+- Thumbnails displayed correctly.
 
-- Provide album and asset browsing using stable IDs, thumbnails, and useful
-  metadata. Fetch image and video content server-side without exposing Immich
-  credentials to clients or logs.
-- Validate access on every media request. Test content types, large images,
-  format compatibility, edited versus original assets, HTTP range requests,
-  and video seeking. Keep proxy targets constrained to the configured server.
-- Keep media caches bounded and define expiry and failure behavior. Surface
-  authentication and server failures rather than reporting empty albums.
+**Known testing caveat**
 
-### 4. Generate and maintain media folders
+- **Firefox ([#1](https://github.com/oconnoradv/EmbyImmich/issues/1)):** One Export video stutters when Emby transcodes it below real time; the same video plays correctly in Edge. This does not establish a defect in the plugin-converted file.
 
-- Let the administrator select albums, an output root, and the media types to
-  publish. Produce an Emby-compatible layout after validating actual scanning
-  behavior; use stable IDs or a manifest to handle duplicate names and assets
-  in multiple albums. Sanitize names and confine all writes to the output root.
-- Download to temporary files and publish completed files atomically where
-  supported. Track managed files separately from user files. Plan for storage
-  usage, interrupted transfers, renames, and media-format compatibility.
-- Reconcile against a **complete successful** Immich inventory only. On
-  partial results or errors, retain existing output and report the failure.
-  Provide a preview and explicit administrator control before removing
-  plugin-managed output; never remove unrelated files or Immich originals.
-- Trigger or document an Emby library refresh after successful changes, once
-  supported behavior is verified. Explain that generated output can lag Immich.
+### Automated checks
 
-### 5. Administration and refresh
+- **Release tests:** **372 passed**, covering real FFmpeg conversion, artwork membership, custom-artwork preservation, image persistence, Refresh Both, cancellation and conversion approval.
+- **Browser harness:** Settings, failure-report privacy, keyboard focus, light/dark layouts, 320-CSS-pixel reflow, 200% text scaling, delivery branding and the About link passed. The original animations include reduced-motion support.
 
-- Follow TuneIn's control-panel patterns for setup guidance, album selection,
-  save and connection validation, manual refresh, status, and sanitized
-  diagnostics. Opening settings or browsing the root must not start a full
-  library crawl.
-- Add scheduled refresh after manual refresh and recovery are reliable.
-  Preserve the last successful state during interruptions, rate limits, and
-  partial failures. Avoid copying TuneIn's experimental staged-import machinery
-  without independently proving it is appropriate.
-- Protect API credentials in configuration and diagnostic output; use HTTPS
-  where appropriate. Document filesystem permissions and Emby access controls.
+These checks are separate from the user-reported live and screen-reader testing. Image-persistence tests use Emby SDK stubs, not a live database round trip; the browser harness does not establish support for every browser or client.
 
-### 6. Testing and release
+Run the automated tests with the .NET 8 SDK:
 
-- Add mocked API tests covering read-only requests, permissions, large albums,
-  duplicate names, assets in multiple albums, pagination, cancellation,
-  failures, and interrupted refreshes.
-- Test media proxy authorization, range requests, safe paths, manifest
-  reconciliation, and protection of unrelated files. Test both delivery modes
-  with a real Immich server and representative Emby clients, including
-  slideshow and video playback.
-- Document installation, configuration, output storage, limitations, supported
-  versions, upgrade and rollback. Release only after the actual integration is
-  verified; this README is not a claim of compatibility.
+```powershell
+dotnet test tests\EmbyImmich.Tests\EmbyImmich.Tests.csproj -c Release
+```
 
-## References
+## Build
 
-- [EmbyTuneIn](https://github.com/oconnoradv/EmbyTuneIn)
-- [Immich API documentation](https://api.immich.app/endpoints)
-- [Immich album listing](https://api.immich.app/endpoints/albums/getAllAlbums)
-- [Emby channel item API](https://dev.emby.media/reference/pluginapi/MediaBrowser.Controller.Channels.ChannelItemInfo.html)
+Build with the .NET 8 SDK:
+
+```powershell
+dotnet build src\EmbyImmich\EmbyImmich.csproj -c Release
+```
+
+The Release DLL is at `src\EmbyImmich\bin\Release\netstandard2.0\EmbyImmich.dll`.

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 190 72" role="img" aria-labelledby="header-title">
+ <title id="header-title">One-way Immich to Emby delivery</title>
+ <style>
+  .immichFlower { transform-origin:34px 36px; animation:immichRotate 24s linear infinite; }
+  .immichTile { animation:immichTransfer 6s ease-in-out infinite; }
+  .immichTile.second { animation-delay:3s; opacity:0; }
+  .immichReceiver { animation:immichReceive 6s ease-in-out infinite; }
+  @keyframes immichRotate { to { transform:rotate(360deg); } }
+  @keyframes immichTransfer { 0%,10% { opacity:0; transform:translateX(0); } 20% { opacity:1; } 75% { opacity:1; } 90%,100% { opacity:0; transform:translateX(74px); } }
+  @keyframes immichReceive { 0%,70%,100% { opacity:.8; } 85% { opacity:1; } }
+  @media(prefers-reduced-motion:reduce) { .immichFlower, .immichTile, .immichReceiver { animation:none; } .immichTile.second { display:none; } }
+ </style>
+ <g class="immichFlower" fill="#f49fbc"><ellipse cx="34" cy="21" rx="7" ry="15"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(60 34 36)" fill="#f7bb57"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(120 34 36)" fill="#7fc982"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(180 34 36)" fill="#74b7db"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(240 34 36)" fill="#a494df"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(300 34 36)"/></g>
+ <path d="M70 36h61m-7-5 7 5-7 5" fill="none" stroke="#a0a0a0" stroke-width="2"/>
+ <g class="immichTile"><rect x="62" y="25" width="24" height="20" rx="3" fill="#74b7db"/><path d="m65 41 7-8 5 5 4-4 3 7" fill="none" stroke="white" stroke-width="2"/></g>
+ <g class="immichTile second"><rect x="62" y="25" width="24" height="20" rx="3" fill="#f7bb57"/><path d="m65 41 7-8 5 5 4-4 3 7" fill="none" stroke="white" stroke-width="2"/></g>
+ <g class="immichReceiver"><rect x="146" y="14" width="40" height="44" rx="10" fill="#52a65b"/><path d="m158 24 19 12-19 12z" fill="white"/></g>
+</svg>
