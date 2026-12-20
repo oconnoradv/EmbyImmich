@@ -1,0 +1,956 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Immich control panel regression tests</title>
+<iframe id="panel" src="../../src/EmbyImmich/Configuration/configPage.html" style="width:1200px;height:1000px"></iframe>
+<pre id="test-result">RUNNING</pre>
+<script>
+var ViewClass, requests = [], failConnection = false, failPermissions = false, failAlbums = false, loseStartResponse = false, checkCancelId;
+var settingsLocked = false, failLock = false, lockOnSave = false, failSavedNames = false, failCleanup = false;
+var album = { Id:'11111111-1111-4111-8111-111111111111', Name:'<img src=x>', AssetCount:3 };
+var other = { Id:'22222222-2222-4222-8222-222222222222', Name:'Other Album', AssetCount:1 };
+var saved = { ServerUrl:'https://immich.example', HasApiKey:true, OutputRoot:'/output', AlbumIds:album.Id,
+    DirectAlbumIds:album.Id, ExportPhotos:true, ExportVideos:true, NormalizeExportVideos:true, BuildVersion:'1.2.12.0' };
+var setup = { ConnectionVerified:true, PermissionsVerified:true, Complete:true, RequiresExport:true,
+    RequiresDirect:true, ExportLibraryReady:true, DirectCatalogReady:true, DirectLibraryId:'292', ExportLibraryId:'294' };
+function completed(mode) { return { Id:mode, Operation:mode, State:'Completed', Origin:'Manual',
+    StartedAt:'2026-12-18T10:00:00Z', FinishedAt:'2026-12-18T10:05:00Z', Conflicts:0,
+    MediaVerification:mode === 'Direct' ? 'Decoded photo previews; verified video probes; sampled original handoffs.' : null }; }
+var refresh = { State:'Idle', ExportStatus:completed('Export'), DirectStatus:completed('Direct') };
+var loading = { active:0, show:function () { this.active++; }, hide:function () { this.active--; } };
+function BaseView(view) { this.view = view; }
+BaseView.prototype.onResume = function () {};
+BaseView.prototype.onPause = function () {};
+function define(dependencies, factory) { ViewClass = factory(BaseView, loading); }
+window.confirm = function () { return true; };
+var ApiClient = {
+    accessToken:function () { return 'private-test-token'; },
+    serverId:function () { return 'test-server'; },
+    getUrl:function (path) { return 'https://emby.example/' + path; },
+    ajax:function (options) {
+        requests.push(options);
+        var path = new URL(options.url).pathname;
+        if (path.endsWith('/SettingsLock')) {
+            if (failLock) return Promise.reject(new Response('Lock unavailable', { status:503 }));
+            if (options.type === 'POST') settingsLocked = JSON.parse(options.data).Locked;
+            return Promise.resolve({ Locked:settingsLocked });
+        }
+        if (path.endsWith('/Libraries/Names/Apply')) { settingsLocked = true; return Promise.resolve({ Message:'Names applied.' }); }
+        if (path.endsWith('/Albums/Delete')) {
+            var deleting = JSON.parse(options.data).AlbumId;
+            ['AlbumIds', 'DirectAlbumIds', 'DisabledAlbumIds'].forEach(function (key) {
+                saved[key] = (saved[key] || '').split(',').map(function (id) { return id.trim(); })
+                    .filter(function (id) { return id && id !== deleting; }).join(', ');
+            });
+            setup.PermissionsVerified = false;
+            return Promise.resolve(Object.assign({}, saved, { ResetMessage:'Album deleted; Immich unchanged.' }));
+        }
+        if (path.endsWith('/Libraries/Reset')) {
+            if (failCleanup) return Promise.reject(new Response(JSON.stringify({
+                Message:'Cleanup did not finish; some libraries or managed content may already have been removed.'
+            }), { status:500 }));
+            if (JSON.parse(options.data).DropContents) {
+                saved.AlbumIds = ''; saved.DirectAlbumIds = ''; saved.DisabledAlbumIds = '';
+                saved.ExportRefreshInterval = 'Disabled';
+                setup.PermissionsVerified = false;
+            }
+            setup = Object.assign({}, setup, { Complete:false, ExportLibraryReady:false, DirectCatalogReady:false,
+                LibrariesResetPending:true, ExportLibraryId:null, DirectLibraryId:null });
+            refresh = { State:'Idle' };
+            return Promise.resolve(Object.assign({}, saved, { ResetMessage:'Libraries reset. Settings preserved; scheduling paused.' }));
+        }
+        if (path.endsWith('/Settings/Reset')) {
+            saved = { ResetMessage:'Settings and proven libraries reset.', HasApiKey:false, BuildVersion:'1.2.4.0' };
+            setup = { Complete:false }; refresh = { State:'Idle' };
+            return Promise.resolve(saved);
+        }
+        if (path.endsWith('/Settings')) {
+            if (options.type === 'POST') {
+                var next = JSON.parse(options.data);
+                next.AlbumNames = saved.AlbumNames || [];
+                if (next.ServerUrl !== saved.ServerUrl || next.ApiKey) setup.ConnectionVerified = false;
+                if (next.AlbumIds !== saved.AlbumIds || next.DirectAlbumIds !== saved.DirectAlbumIds)
+                    setup.PermissionsVerified = false;
+                saved = next; delete saved.ApiKey; saved.HasApiKey = true; saved.BuildVersion = '1.2.4.0';
+                if (lockOnSave) settingsLocked = true;
+                if (failSavedNames) {
+                    failSavedNames = false; settingsLocked = true;
+                    return Promise.reject(new Response(JSON.stringify({ Message:'Settings were saved, but library names were not fully applied.' }), { status:500 }));
+                }
+            }
+            return Promise.resolve(new Response(JSON.stringify(saved)));
+        }
+        if (path.endsWith('/Setup')) return Promise.resolve(JSON.parse(JSON.stringify(setup)));
+        if (path.endsWith('/Refresh/Status')) return Promise.resolve(JSON.parse(JSON.stringify(refresh)));
+        if (path.endsWith('/Refresh/ConversionDecision')) {
+            var decision = JSON.parse(options.data);
+            if (decision.ReviewId !== refresh.ConversionReviewId) return Promise.reject(new Error('Stale conversion review'));
+            refresh.State = 'Running'; refresh.ConversionReviewId = null;
+            refresh.ExportStatus.State = 'Running';
+            return Promise.resolve(refresh);
+        }
+        if (path.endsWith('/Conversion/Cancel')) {
+            if (JSON.parse(options.data).Id !== refresh.ConversionStatus.Id) return Promise.reject(new Error('Stale conversion job'));
+            refresh.ConversionStatus.State = 'Cancelled'; refresh.ConversionPaused = true;
+            return Promise.resolve(refresh.ConversionStatus);
+        }
+        if (path.endsWith('/Conversion/Start')) {
+            refresh.ConversionStatus.State = 'Running'; refresh.ConversionPaused = false;
+            return Promise.resolve(refresh.ConversionStatus);
+        }
+        if (path.endsWith('/Refresh/Cancel')) {
+            checkCancelId = JSON.parse(options.data).Id;
+            refresh.State = 'Cancelling';
+            refresh[refresh.Operation + 'Status'].State = 'Cancelling';
+            return Promise.resolve(refresh);
+        }
+        if (path.endsWith('/Refresh/Start')) {
+            var mode = JSON.parse(options.data).Operation;
+            refresh = { Id:'active-job', Operation:mode === 'Both' ? 'Export' : mode, State:'Running',
+                IsCombined:mode === 'Both', PendingOperation:mode === 'Both' ? 'Direct' : null, StartedAt:'2026-12-19T10:00:00Z',
+                Stage:'Scanning physical albums', Total:3, Completed:1, Added:1, Updated:0, Unchanged:0, Conflicts:0, Removed:0,
+                ExportStatus:refresh.ExportStatus, DirectStatus:refresh.DirectStatus };
+            refresh[refresh.Operation + 'Status'] = Object.assign({}, refresh, { ExportStatus:null, DirectStatus:null });
+            if (loseStartResponse) return Promise.reject(new Response('Acknowledgement lost', { status:502 }));
+            return Promise.resolve(refresh);
+        }
+        if (path.endsWith('/Connection')) {
+            if (failConnection) return Promise.reject(new Response(JSON.stringify({ Message:'Invalid private-test-token' }), { status:401 }));
+            setup.ConnectionVerified = true; return Promise.resolve({ AlbumCount:2 });
+        }
+        if (path.endsWith('/Permissions')) {
+            if (failPermissions) return Promise.reject(new Response('Album permission denied', { status:403 }));
+            setup.PermissionsVerified = true; return Promise.resolve({ AlbumCount:2, AssetSampled:true });
+        }
+        if (path.endsWith('/Albums')) {
+            if (failAlbums) return Promise.reject(new Response('Immich is inaccessible', { status:503 }));
+            saved.AlbumNames = [album, other].map(function (item) { return { Id:item.Id, Name:item.Name }; });
+            return Promise.resolve([album, other]);
+        }
+        return Promise.reject(new Error('Unexpected request: ' + path));
+    }
+};
+</script>
+<script src="../../src/EmbyImmich/Configuration/configPage.js"></script>
+<script>
+(async function () {
+    var instance;
+    function check(condition, text) { if (!condition) throw new Error(text); }
+    async function waitFor(predicate, text) {
+        var limit = Date.now() + 5000;
+        while (!predicate()) {
+            if (Date.now() > limit) throw new Error('Timed out: ' + text);
+            await new Promise(function (resolve) { setTimeout(resolve, 10); });
+        }
+    }
+    async function tick() { await new Promise(function (resolve) { setTimeout(resolve, 20); }); await waitFor(function () { return !loading.active; }, 'requests'); }
+    async function checkBrandLayout() {
+        var panel = document.getElementById('panel'), logo = node('.immichLogo');
+        check(logo.getAttribute('role') === 'img' && logo.getAttribute('aria-label') === 'One-way Immich to Emby delivery',
+            'delivery header has a descriptive accessible name');
+        check(node('.albumsSection .cleanupWarning').textContent.includes('without credentials') &&
+            node('#immichAlbumsGuide').textContent.includes('without credentials'),
+            'cached-image privacy is documented in the panel and embedded guidance');
+        var svgText = await (await fetch('../../docs/images/EmbyImmichHeader.svg')).text();
+        var svg = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+        function artwork(document) {
+            return Array.from(document.querySelectorAll('ellipse, path, rect')).map(function (shape) {
+                return shape.tagName + ':' + Array.from(shape.attributes).map(function (attribute) {
+                    return attribute.name + '=' + attribute.value;
+                }).sort().join(';');
+            }).join('|');
+        }
+        check(svg.querySelector('title').textContent === logo.getAttribute('aria-label') &&
+            svg.querySelector('g').getAttribute('fill') === logo.querySelector('g').getAttribute('fill') &&
+            artwork(svg) === artwork(logo), 'README delivery image reuses the displayed header geometry and colors');
+        var about = node('.headerAbout'), version = node('.buildVersion');
+        check(about.textContent === 'About' && about.href === 'https://github.com/oconnoradv/EmbyImmich' &&
+            about.target === '_blank' && about.relList.contains('noopener') && about.relList.contains('noreferrer'),
+            'About links safely to the repository, not issue creation');
+        about.focus();
+        check(root.activeElement === about, 'About link is keyboard focusable');
+        for (var theme of ['light', 'dark']) {
+            root.documentElement.style.colorScheme = theme;
+            for (var width of [1200, 320]) {
+                panel.style.width = width + 'px';
+                for (var zoom of ['100%', '200%']) {
+                    root.documentElement.style.fontSize = zoom; await tick();
+                    var style = root.defaultView.getComputedStyle(logo), bounds = logo.getBoundingClientRect();
+                    var header = node('.immichHeader').getBoundingClientRect();
+                    check(style.opacity === '1' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+                        Math.abs(bounds.width - 190) < 1 && Math.abs(bounds.height - 72) < 1,
+                        'delivery image remains transparent, full-opacity and uncompressed in ' + theme + ' at ' + width + '/' + zoom);
+                    check(bounds.left >= header.left - 1 && bounds.right <= header.right + 1 &&
+                        root.documentElement.scrollWidth <= root.documentElement.clientWidth + 1,
+                        'header and settings reflow without horizontal scrolling in ' + theme + ' at ' + width + '/' + zoom);
+                    var aboutBounds = about.getBoundingClientRect(), versionBounds = version.getBoundingClientRect();
+                    check(aboutBounds.top >= versionBounds.bottom - 1 &&
+                        Math.abs(aboutBounds.right - versionBounds.right) < 1 &&
+                        aboutBounds.right <= header.right + 1 &&
+                        root.defaultView.getComputedStyle(about).color === root.defaultView.getComputedStyle(about.parentElement).color,
+                        'About stays below and right-aligned with the version and inherits theme contrast at ' + width + '/' + zoom);
+                }
+            }
+        }
+        var reduced = root.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        check(root.defaultView.getComputedStyle(logo.querySelector('g')).animationName === (reduced ? 'none' : 'immichRotate'),
+            'actual flower animation follows the browser reduced-motion preference');
+        check(root.defaultView.getComputedStyle(logo.querySelector('.immichTile')).animationName === (reduced ? 'none' : 'immichTransfer') &&
+            root.defaultView.getComputedStyle(logo.querySelector('.immichReceiver')).animationName === (reduced ? 'none' : 'immichReceive'),
+            'transfer and receiver animations follow the browser reduced-motion preference');
+        root.documentElement.style.fontSize = ''; root.documentElement.style.colorScheme = '';
+        panel.style.width = '1200px'; await tick();
+    }
+    try {
+        await waitFor(function () { return document.getElementById('panel').contentDocument &&
+            document.getElementById('panel').contentDocument.querySelector('.baseSetup'); }, 'actual panel HTML');
+        var root = document.getElementById('panel').contentDocument;
+        var embyStyles = root.createElement('style');
+        embyStyles.textContent = '.fieldsets { max-width:728px; }';
+        root.head.appendChild(embyStyles);
+        function node(selector) { return root.querySelector(selector); }
+        function input(selector, value) { node(selector).value = value; node(selector).dispatchEvent(new Event('input', { bubbles:true })); }
+        function save(selector) { node('form').dispatchEvent(new SubmitEvent('submit', { cancelable:true, submitter:node(selector || '.saveSettings') })); }
+        function count(path) { return requests.filter(function (item) { return item.url.endsWith(path); }).length; }
+        async function checkDialogLayout(selector, boxes) {
+            var panel = document.getElementById('panel'), dialog = node(selector);
+            for (var theme of ['light', 'dark']) {
+                root.documentElement.style.colorScheme = theme;
+                for (var viewport of [{ width:1900, height:900 }, { width:360, height:240 }]) {
+                    panel.style.width = viewport.width + 'px'; panel.style.height = viewport.height + 'px'; await tick();
+                    var bounds = dialog.getBoundingClientRect();
+                    check(bounds.width <= Math.min(576, viewport.width - 32) + 1 &&
+                        Math.abs(bounds.left + bounds.width / 2 - root.defaultView.visualViewport.width / 2) < 1 &&
+                        bounds.top >= 15 && bounds.bottom <= root.defaultView.visualViewport.height - 15 &&
+                        Math.abs(bounds.top + bounds.height / 2 - root.defaultView.visualViewport.height / 2) < 1 &&
+                        root.defaultView.getComputedStyle(dialog).overflowY === 'auto',
+                        selector + ' is centered and scrollable in ' + theme + ' at ' + viewport.width);
+                    boxes.forEach(function (name) {
+                        var box = node(name), style = root.defaultView.getComputedStyle(box);
+                        check(!box.checked && style.opacity === '1' && parseFloat(style.borderTopWidth) >= 2 &&
+                            box.getBoundingClientRect().width >= 16,
+                            name + ' has a visible unchecked border in ' + theme);
+                        box.focus();
+                        check(root.activeElement === box, name + ' can receive keyboard focus');
+                    });
+                }
+            }
+            root.documentElement.style.colorScheme = '';
+            panel.style.width = '1200px'; panel.style.height = '1000px'; await tick();
+        }
+        instance = new ViewClass(root, {}); instance.onResume(); await tick();
+        await waitFor(function () { return !node('.settingsUnlock').disabled; }, 'settings lock');
+        check(!node('.refreshBoth').disabled && !node('.exportAlbums').disabled && !node('.refreshDirect').disabled,
+            'verified saved setup enables both and individual refresh actions');
+        input('.serverUrl', 'https://changed.example');
+        check(node('.refreshBoth').disabled, 'unsaved edits disable Refresh Both');
+        input('.serverUrl', saved.ServerUrl);
+        setup.PermissionsVerified = false;
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.refreshBoth').disabled, 'incomplete setup disables Refresh Both');
+        setup.PermissionsVerified = true;
+        saved.DisabledAlbumIds = album.Id;
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.refreshBoth').disabled, 'disabled-only channel selections cannot start Refresh Both');
+        saved.DisabledAlbumIds = '';
+        instance.onPause(); instance.onResume(); await tick();
+        var bothStarts = count('/Refresh/Start');
+        loseStartResponse = true;
+        node('.refreshBoth').click(); node('.refreshBoth').click();
+        await waitFor(function () { return node('.jobHeading').textContent.indexOf('Refresh Both - Export') !== -1; }, 'combined start acknowledgement recovery');
+        loseStartResponse = false;
+        check(count('/Refresh/Start') === bothStarts + 1 && requests.filter(function (item) {
+            return item.url.endsWith('/Refresh/Start'); }).at(-1).data === JSON.stringify({ Operation:'Both' }),
+            'Refresh Both sends exactly one server-managed start, even after a lost response');
+        check(node('.directSummary span').textContent.indexOf('Queued for Refresh Both') !== -1 &&
+            node('.exportAlbums').disabled && node('.refreshDirect').disabled && node('.refreshBoth').disabled,
+            'queued Direct does not reuse an earlier successful outcome and all starts are blocked');
+        instance.onPause(); instance.onResume(); await tick();
+        check(count('/Refresh/Start') === bothStarts + 1 && !node('.cancelRefresh').hidden,
+            'returning to the page restores combined progress and cancellation without another start');
+        var bothExport = Object.assign(completed('Export'), { Id:'active-job', IsCombined:true });
+        refresh = { Id:'active-job', Operation:'Direct', State:'Running', IsCombined:true, Stage:'Verifying Direct media',
+            ExportStatus:bothExport, DirectStatus:{ Id:'active-job', Operation:'Direct', State:'Running', IsCombined:true } };
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.exportSummary span').textContent.indexOf('Completed') !== -1 &&
+            node('.directSummary span').textContent.indexOf('Running') !== -1, 'combined phase change retains Export outcome');
+        node('.cancelRefresh').click();
+        await waitFor(function () { return checkCancelId === 'active-job' && node('.cancelRefresh').textContent === 'Cancelling...'; }, 'combined cancellation');
+        refresh.State = 'Cancelled'; refresh.DirectStatus.State = 'Cancelled';
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.jobHeading').textContent === 'Refresh Both: Export Completed; Direct Cancelled',
+            'combined cancellation reports independent final outcomes');
+        var privateValues = ['private-test-token', 'hidden-api-key', 'private.example', 'private-host', 'secret-folder',
+            'private-album', 'private-asset', 'RAW-EMBY-LOG'];
+        bothExport = Object.assign(completed('Export'), { Id:'active-job', State:'Failed', IsCombined:true,
+            Stage:'Checking/downloading original', Error:'Export filesystem error: hidden-api-key C:\\secret-folder\\video.mov https://private.example/?token=private-test-token',
+            Album:'private-album', Asset:'private-asset', MediaVerification:'RAW-EMBY-LOG' });
+        refresh = { Id:'active-job', Operation:'Direct', State:'Completed', IsCombined:true,
+            ExportStatus:bothExport, DirectStatus:Object.assign(completed('Direct'), { Id:'active-job' }) };
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.jobHeading').textContent === 'Refresh Both: Export Failed; Direct Completed' &&
+            node('.exportSummary').dataset.level === 'error' && !node('.reportExport').hidden && node('.reportDirect').hidden,
+            'a successful Direct phase does not hide the Export failure');
+        var beforeReport = requests.length, revoked = [], revoke = URL.revokeObjectURL;
+        URL.revokeObjectURL = function (url) { revoked.push(url); return revoke.call(URL, url); };
+        var originalOpen = window.open, openedIssues = [], popupMode = 'normal';
+        window.open = function (url, target, features) {
+            openedIssues.push({ url:url, target:target, features:features });
+            if (popupMode === 'throw') throw new Error('Popup unavailable');
+            return popupMode === 'blocked' ? null : {};
+        };
+        node('.reportExport').focus(); node('.reportExport').click();
+        check(node('.failureReportDialog').open && root.activeElement === node('#immichFailureReportTitle'),
+            'failure review starts at its heading rather than scrolling to its final action');
+        check(!node('.issueOptions').open && !node('.issueDiagnostics').open &&
+            !node('.issueDescription').value && !node('.issueDescription').required &&
+            !node('.issueReviewed').disabled && node('.openIssue').disabled && node('.issueDraft').hidden,
+            'failure details are automatic, extras are collapsed and only review confirmation gates opening');
+        var diagnostics = JSON.parse(node('.diagnosticPreview').value), draft = new URL(node('.issueDraft').href);
+        var downloadUrl = node('.downloadDiagnostics').href;
+        check(diagnostics.PluginVersion === '1.2.12.0' && diagnostics.Channel === 'Export' &&
+            diagnostics.Stage === 'Checking/downloading original' && !diagnostics.StageDetailsOmitted &&
+            diagnostics.Error.indexOf('Filesystem operation failed') !== -1 &&
+            draft.origin === 'https://github.com' && draft.pathname === '/oconnoradv/EmbyImmich/issues/new' &&
+            draft.searchParams.get('body').indexOf(diagnostics.Stage) !== -1,
+            'report includes the actual version/channel, safe failed stage/error and a prefilled issue draft');
+        var downloaded = await (await fetch(downloadUrl)).text();
+        check(downloaded === node('.diagnosticPreview').value && node('.downloadDiagnostics').download ===
+            'EmbyImmich-1.2.12.0-Export-failure.json', 'download contains exactly the reviewed sanitized JSON');
+        privateValues.forEach(function (value) {
+            check((downloaded + draft.searchParams.get('body') + draft.searchParams.get('title')).indexOf(value) === -1,
+                'report excludes private data: ' + value);
+        });
+        check(requests.length === beforeReport, 'preparing and reviewing reports makes no API/log/upload/submission requests');
+        node('.openIssue').click();
+        check(openedIssues.length === 0, 'an unreviewed report cannot open GitHub');
+        node('.issueReviewed').click();
+        check(!node('.openIssue').disabled && node('.issueDraft').hidden,
+            'confirming review enables the single primary action without clipboard or JSON steps');
+        node('.openIssue').click();
+        check(openedIssues.length === 1 && openedIssues[0].url === draft.href &&
+            openedIssues[0].target === '_blank' && openedIssues[0].features === 'noopener,noreferrer' &&
+            !node('.issueDraft').hidden && !node('.issueDiagnostics').open,
+            'primary action opens exactly the reviewed draft safely and retains its direct-link fallback');
+        var retainedJson = node('.diagnosticPreview').value, previousDownload = downloadUrl;
+        instance.onPause(); await tick();
+        check(!node('.failureReportDialog').open && !node('.downloadDiagnostics').hasAttribute('href') &&
+            revoked.includes(previousDownload), 'pausing still closes the dialog and releases its Blob URL');
+        instance.onResume(); await tick();
+        downloadUrl = node('.downloadDiagnostics').href;
+        check(node('.failureReportDialog').open && node('.issueReviewed').checked && !node('.issueDraft').hidden &&
+            node('.issueDraft').href === draft.href && node('.diagnosticPreview').value === retainedJson &&
+            downloadUrl !== previousDownload && (await (await fetch(downloadUrl)).text()) === retainedJson,
+            'returning from GitHub restores the exact reviewed report and recreates local diagnostics without losing content');
+        await checkDialogLayout('.failureReportDialog', []);
+        node('.closeFailureReport').click(); await tick();
+        check(root.activeElement === node('.reportExport') && revoked.indexOf(downloadUrl) !== -1 &&
+            !node('.downloadDiagnostics').hasAttribute('href'), 'closing report revokes its local file and restores focus');
+        node('.supportSection').open = true;
+        node('.reportIssue').focus(); node('.reportIssue').click();
+        check(node('.failureReportDialog').open && !node('.issueDraft').hasAttribute('href') &&
+            node('.copyIssue').disabled && node('.issueDescription').required && !node('.issueOptions').open,
+            'general Support requires only a description, with title and optional details already supplied');
+        node('.closeFailureReport').click(); await tick();
+        node('.reportEnhancement').click();
+        check(node('.issueType').value === 'Enhancement' && !node('.issueOptions').open,
+            'dedicated enhancement action preselects the type without an extra form step');
+        var generalRequests = requests.length;
+        input('.issueDescription', 'Keep selected albums visible.');
+        node('.issueReviewed').click(); node('.openIssue').click();
+        check(openedIssues.length === 2 && new URL(openedIssues[1].url).searchParams.get('body').includes('Type: Enhancement') &&
+            new URL(openedIssues[1].url).searchParams.get('title').includes('Keep selected albums visible.') &&
+            !node('.issueOptions').open && !node('.issueDiagnostics').open,
+            'an enhancement can open a meaningful reviewed issue after entering just one description');
+        node('.closeFailureReport').click(); await tick();
+        check(root.activeElement === node('.reportEnhancement'), 'enhancement close restores its opener');
+        node('.reportIssue').click();
+        node('.issueOptions').open = true;
+        input('.issueType', 'Enhancement'); input('.issueChannel', 'Direct');
+        input('.issueTitle', 'Improve album browsing'); input('.issueDescription', 'Keep selected albums visible.');
+        input('.issueSteps', 'Open Immich Albums.'); input('.issueExpected', 'Selections remain visible.');
+        input('.issueEmbyVersion', '4.11.0.27'); input('.issueImmichVersion', '2.5.0');
+        var general = JSON.parse(node('.diagnosticPreview').value), generalDraft = new URL(node('.issueDraft').href);
+        check(general.State === 'Not applicable' && general.Channel === 'Direct' &&
+            general.Report.Type === 'Enhancement' && general.Report.EmbyVersion === '4.11.0.27' &&
+            general.Report.ImmichVersion === '2.5.0' &&
+            generalDraft.searchParams.get('title') === 'Improve album browsing' &&
+            generalDraft.searchParams.get('body') === node('.issuePreview').value &&
+            generalDraft.searchParams.get('body').includes('Selections remain visible.'),
+            'general issues include reviewed type, channel, title, versions, reproduction and expected behavior');
+        for (var edit of [['.issueType', 'Bug'], ['.issueChannel', 'Export'], ['.issueEmbyVersion', '4.11.0.28'],
+            ['.issueImmichVersion', '2.5.1'], ['.issueSteps', 'Open albums again.'],
+            ['.issueExpected', 'Albums stay visible.'], ['.issueDescription', 'Keep albums visible while browsing.']]) {
+            node('.issueReviewed').click();
+            check(!node('.openIssue').disabled, 'review enables opening before edit: ' + edit[0]);
+            input(edit[0], edit[1]);
+            check(!node('.issueReviewed').checked && node('.openIssue').disabled && node('.issueDraft').hidden,
+                'editing report content invalidates its review: ' + edit[0]);
+        }
+        input('.issueTitle', '');
+        check(!node('.issueDraft').hasAttribute('href') && node('.copyIssue').disabled,
+            'clearing a required title removes the previously prepared draft');
+        input('.issueTitle', 'Improve browsing \ud83d\uddbc');
+        check(new URL(node('.issueDraft').href).searchParams.get('title') === 'Improve browsing \ud83d\uddbc',
+            'Unicode report titles survive draft encoding');
+        node('.issueReviewed').click();
+        popupMode = 'blocked'; node('.openIssue').click();
+        check(!node('.issueDraft').hidden && node('.issueDraft').href === openedIssues[openedIssues.length - 1].url &&
+            node('.issueDraftHelp').textContent.includes('If no tab appears'),
+            'null popup result retains a reviewed direct link without claiming a tab opened');
+        popupMode = 'throw'; node('.openIssue').click();
+        check(!node('.issueDraft').hidden && node('.issueDraftHelp').textContent.includes('could not open') &&
+            node('.issuePreview').value === new URL(node('.issueDraft').href).searchParams.get('body'),
+            'popup exceptions explain the failure and retain the exact reviewed report and link');
+        popupMode = 'normal';
+        var beforeTamper = openedIssues.length;
+        node('.issueDraft').href = 'https://example.invalid/issues/new';
+        node('.openIssue').click();
+        check(openedIssues.length === beforeTamper && !node('.issueReviewed').checked &&
+            node('.openIssue').disabled && node('.issueDraft').hidden &&
+            node('.issueDraftHelp').textContent.includes('destination changed'),
+            'a changed destination invalidates review rather than opening an unreviewed URL');
+        node('.issueReviewed').click();
+        node('.issuePreview').value = 'Different displayed report';
+        node('.openIssue').click();
+        check(openedIssues.length === beforeTamper && !node('.issueReviewed').checked &&
+            node('.issuePreview').value === new URL(node('.issueDraft').href).searchParams.get('body'),
+            'a changed preview is restored and must be reviewed again before transmission');
+        node('.issueReviewed').click(); node('.openIssue').click();
+        node('.issueDraft').href += '&unexpected=true';
+        var linkClick = new MouseEvent('click', { bubbles:true, cancelable:true });
+        node('.issueDraft').dispatchEvent(linkClick);
+        check(linkClick.defaultPrevented && !node('.issueReviewed').checked && node('.issueDraft').hidden,
+            'direct-link fallback also rejects changed destinations and resets review');
+        input('.issueDescription', 'Keep albums visible while browsing.');
+        var reportAnnouncements = 0, reportObserver = new MutationObserver(function (changes) {
+            reportAnnouncements += changes.length;
+        });
+        reportObserver.observe(node('.issueDraftHelp'), { childList:true, characterData:true, subtree:true });
+        input('.issueDescription', 'Keep selections visible while browsing.'); await tick(); reportObserver.disconnect();
+        check(reportAnnouncements === 0, 'unchanged report guidance is not repeatedly announced while typing');
+        input('.issueDescription', 'token=private-test-token apiKey=hidden-api-key https://private.example/ C:\\secret-folder\\video.mov');
+        var reviewed = node('.diagnosticPreview').value + node('.issueDraft').href;
+        ['private-test-token', 'hidden-api-key', 'private.example', 'secret-folder'].forEach(function (value) {
+            check(reviewed.indexOf(value) === -1, 'user-entered credential/URL/path is filtered: ' + value);
+        });
+        input('.issueDescription', 'x'.repeat(2800));
+        var longUrl = node('.issueDraft').href, longPack = JSON.parse(node('.diagnosticPreview').value);
+        check(longUrl.length <= 2000 && new URL(longUrl).searchParams.get('body').includes('compact draft') &&
+            node('.issueDraftHelp').textContent.includes('compact') &&
+            JSON.parse(node('.diagnosticPreview').value).Report.Description.length === 2800 &&
+            longPack.ReviewedIssue === node('.issueFullPreview').value &&
+            longPack.GitHubIssue.Body === node('.issuePreview').value && longPack.GitHubIssue.Compact,
+            'long reports open meaningful compact drafts while preserving the full reviewed report locally');
+        node('.issueReviewed').click(); node('.openIssue').click();
+        check(openedIssues[openedIssues.length - 1].url === longUrl,
+            'long report primary action works without clipboard or JSON prerequisites');
+        input('.issueDescription', 'x'.repeat(2799) + 'y');
+        check(node('.issueDraft').href === longUrl && !node('.issueReviewed').checked && node('.openIssue').disabled,
+            'full-report revision changes reset review even when the compact URL stays the same');
+        input('.issueTitle', '\ud83d\uddbc'.repeat(100)); input('.issueDescription', '\ud83d\uddbc'.repeat(1500));
+        check(node('.issueDraft').href.length <= 2000 &&
+            JSON.parse(node('.diagnosticPreview').value).Report.Description.length === 3000 &&
+            new URL(node('.issueDraft').href).searchParams.get('title').includes('\ud83d\uddbc'),
+            'worst-case Unicode drafts stay bounded and preserve full local content');
+        input('.issueTitle', 'Unicode \ud83d');
+        check(new URL(node('.issueDraft').href).searchParams.get('title') === 'Unicode \ufffd',
+            'lone Unicode surrogates cannot break draft preparation');
+        node('.issueReviewed').click();
+        var clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        Object.defineProperty(navigator, 'clipboard', { configurable:true, value:undefined });
+        try {
+            node('.copyIssue').click();
+            check(root.activeElement === node('.issueFullPreview') && node('.issueDiagnostics').open &&
+                node('.issueDraftHelp').textContent.includes('unavailable'),
+                'unavailable clipboard selects the full report, not its compact excerpt');
+            Object.defineProperty(navigator, 'clipboard', { configurable:true, value:{
+                writeText:function () { return Promise.reject(new Error('Permission denied')); }
+            } });
+            node('.copyIssue').click(); await tick();
+            check(root.activeElement === node('.issueFullPreview') &&
+                node('.issueFullPreview').selectionEnd === node('.issueFullPreview').value.length &&
+                node('.issueDraftHelp').textContent.includes('Could not copy') && !node('.openIssue').disabled,
+                'rejected clipboard preserves full manual copying and does not block primary submission');
+        } finally {
+            if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
+            else delete navigator.clipboard;
+        }
+        check(requests.length === generalRequests, 'editing and copying an issue does not fetch logs, upload or submit');
+        await checkDialogLayout('.failureReportDialog', []);
+        node('.closeFailureReport').click(); await tick();
+        check(root.activeElement === node('.reportIssue'), 'general issue close restores its Support opener');
+        node('.supportSection').open = false;
+        bothExport = Object.assign(completed('Export'), { Id:'old-export', State:'Failed' });
+        refresh = { Id:'new-combined', Operation:'Export', State:'Cancelled', IsCombined:true, PendingOperation:'Direct',
+            ExportStatus:{ Id:'new-combined', State:'Cancelled' },
+            DirectStatus:{ Id:'old-direct', State:'Failed', Error:'Old failure' } };
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.jobHeading').textContent === 'Refresh Both: Export Cancelled; Direct not started' &&
+            node('.directSummary span').textContent.indexOf('Not started') !== -1 && node('.reportDirect').hidden,
+            'cancelled Export neither runs Direct nor exposes stale Direct failure as this combined result');
+        for (var channel of ['Direct', 'Conversion']) {
+            var failed = { Id:channel + '-failure', Operation:channel, State:'Failed',
+                Stage:'https://private.example C:\\secret-folder \\\\private-host\\share hidden-api-key',
+                Error:'HTTP 403 hidden-api-key https://private.example /secret-folder private-test-token',
+                Album:'private-album', Asset:'private-asset', MediaVerification:'RAW-EMBY-LOG', Origin:'hidden-api-key',
+                Completed:'hidden-api-key', Total:-20, StartedAt:'private-test-token', FinishedAt:'C:\\secret-folder' };
+            refresh = { State:'Idle', ExportStatus:completed('Export'), DirectStatus:completed('Direct') };
+            refresh[channel + 'Status'] = failed;
+            instance.onPause(); instance.onResume(); await tick();
+            var selector = channel === 'Direct' ? '.reportDirect' : '.reportConversion';
+            node(selector).click();
+            diagnostics = JSON.parse(node('.diagnosticPreview').value);
+            draft = new URL(node('.issueDraft').href);
+            check(diagnostics.Channel === channel && diagnostics.StageDetailsOmitted &&
+                diagnostics.Error.indexOf('HTTP 403') !== -1 && diagnostics.Counts.Completed === 0 &&
+                diagnostics.StartedAt === null && diagnostics.FinishedAt === null && diagnostics.Origin === 'Unknown',
+                'unknown text, malformed counts/times and origin cannot bypass report allowlists');
+            privateValues.forEach(function (value) {
+                check((node('.diagnosticPreview').value + draft.searchParams.get('body')).indexOf(value) === -1,
+                    channel + ' report excludes private data: ' + value);
+            });
+            instance.onPause(); await tick();
+            check(!node('.failureReportDialog').open && !node('.downloadDiagnostics').hasAttribute('href'),
+                'leaving closes report and releases the local diagnostic pack');
+        }
+        URL.revokeObjectURL = revoke;
+        window.open = originalOpen;
+        refresh = { State:'Idle', ExportStatus:completed('Export'), DirectStatus:completed('Direct') };
+        instance.onResume(); await tick();
+        check(node('.reportExport').hidden && node('.reportDirect').hidden && node('.reportConversion').hidden,
+            'successful channels do not offer failure reporting');
+        refresh = { Id:'review-job', Operation:'Export', State:'AwaitingApproval', ConversionReviewId:'review-id',
+            ExportStatus:{ Id:'review-job', Operation:'Export', State:'AwaitingApproval' }, DirectStatus:completed('Direct') };
+        instance.onPause(); instance.onResume(); await tick();
+        await waitFor(function () { return node('.conversionDialog').open; }, 'conversion approval dialog');
+        check(node('.exportSummary').dataset.level === 'warning' && node('.cancelRefresh').hidden === false,
+            'conversion review is visible, accessible, and cancellable');
+        node('.skipConversions').click();
+        await waitFor(function () { return !node('.conversionDialog').open; }, 'conversion decision');
+        check(requests.some(function (item) { return item.url.endsWith('/Refresh/ConversionDecision') &&
+            JSON.parse(item.data).ReviewId === 'review-id' && JSON.parse(item.data).Approve === false; }),
+            'skip applies to the exact pending review');
+        refresh = { State:'Partial', Id:'partial-job', Operation:'Export', PendingConversions:2,
+            ExportStatus:{ Id:'partial-job', Operation:'Export', State:'Partial', PendingConversions:2 }, DirectStatus:completed('Direct') };
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.exportSummary').dataset.level === 'warning' && !node('.reviewConversions').hidden &&
+            node('.exportSummary span').textContent.indexOf('2 videos') !== -1, 'partial imports expose pending review');
+        refresh = { State:'Completed', Id:'export-job', Operation:'Export', ExportStatus:completed('Export'),
+            DirectStatus:completed('Direct'), ConversionStatus:{ Id:'convert-job', State:'Running', Stage:'Converting', Total:2, Completed:1 } };
+        instance.onPause(); instance.onResume(); await tick();
+        check(!node('.cancelConversions').hidden && node('.exportAlbums').disabled &&
+            node('.conversionSummary').dataset.level === 'running', 'background conversion has independent status and cancellation');
+        node('.cancelConversions').click();
+        await waitFor(function () { return !node('.resumeConversions').hidden; }, 'conversion cancellation');
+        node('.resumeConversions').click();
+        await waitFor(function () { return !node('.cancelConversions').hidden; }, 'conversion resume');
+        refresh = { State:'Idle', ExportStatus:completed('Export'), DirectStatus:completed('Direct') };
+        instance.onPause(); requests = []; instance.onResume(); await tick();
+        check(node('.settingsUnlock').checked && node('.lockStatus').textContent === 'Unlocked', 'server lock state loads');
+        check(node('.settingsSwitch').textContent.trim() === 'Settings' &&
+            node('.settingsUnlock').getAttribute('role') === 'switch' && node('.lockInfo summary').getAttribute('aria-label'),
+            'compact settings lock has an accessible switch, status and information control');
+        node('.lockInfo summary').click();
+        check(node('.lockInfo').open && node('.settingsLockHelp').textContent.indexOf('Unlock') !== -1,
+            'settings lock information can be opened without hover');
+        node('.lockInfo summary').click();
+        node('.settingsUnlock').click(); await waitFor(function () { return node('.lockStatus').textContent === 'Locked'; }, 'lock settings');
+        check(settingsLocked && node('.baseFields').disabled && node('.albumFields').disabled &&
+            node('.saveSettings').disabled && node('.resetLibraries').disabled && !node('.exportAlbums').disabled,
+            'locking protects edits and cleanup but leaves manual refresh available');
+        node('.settingsUnlock').click(); await waitFor(function () { return node('.lockStatus').textContent === 'Unlocked'; }, 'unlock settings');
+        check(!settingsLocked && !node('.baseFields').disabled, 'unlock is confirmed by the server');
+        check(!node('.baseSetup').open && node('.baseSetup').dataset.level === 'success', 'verified base setup collapses green');
+        check(!node('.albumsSection').open && node('.albumsSection').dataset.level === 'success', 'saved albums collapse green on access');
+        check(!node('.refreshSection').open && node('.refreshSection').dataset.level === 'success', 'clean previous refreshes collapse green');
+        check(node('.exportSummary span').textContent.indexOf('Last refresh:') !== -1 &&
+            node('.refreshSummary').textContent.indexOf('2026') !== -1, 'per-mode date/time survives collapse');
+        check(node('.result').hidden && node('.unsavedNotice').hidden, 'no permanent save warning');
+        var status = node('.result'), lockBar = node('.settingsLockBar'), panelForStatus = document.getElementById('panel');
+        status.hidden = false;
+        status.textContent = 'Refresh accepted by Emby. You may leave this page.';
+        var statusBounds = status.getBoundingClientRect(), lockBounds = lockBar.getBoundingClientRect();
+        check(status.getAttribute('role') === 'status' && status.getAttribute('aria-live') === 'polite' &&
+            Math.abs(statusBounds.top + statusBounds.height / 2 - lockBounds.top - lockBounds.height / 2) < 1 &&
+            statusBounds.right <= lockBounds.left && lockBounds.right <= node('form').getBoundingClientRect().right + 1,
+            'refresh status and settings lock share a row at the pictured width');
+        panelForStatus.style.width = '360px'; await tick();
+        status.textContent = 'A long status message: ' + 'unbroken-content'.repeat(30);
+        statusBounds = status.getBoundingClientRect(); lockBounds = lockBar.getBoundingClientRect();
+        var rowBounds = node('.statusLockRow').getBoundingClientRect();
+        check(lockBounds.top >= statusBounds.bottom - 1 && statusBounds.left >= rowBounds.left - 1 &&
+            statusBounds.right <= rowBounds.right + 1 && lockBounds.right <= rowBounds.right + 1 &&
+            status.scrollWidth <= status.clientWidth + 1,
+            'narrow layout stacks the lock without overflowing long messages');
+        status.hidden = true; status.textContent = '';
+        panelForStatus.style.width = '1200px'; await tick();
+        check(lockBar.getBoundingClientRect().right <= node('form').getBoundingClientRect().right + 1,
+            'settings lock remains aligned when status is hidden');
+        check(node('.normalizeExportVideos').checked && saved.NormalizeExportVideos, 'normalization defaults enabled in Base Setup');
+        check(node('.exportLibraryName').value === 'Immich exports' && node('.directLibraryName').value === 'Immich direct',
+            'library names default for existing configurations');
+        check(node('[data-controller]').dataset.controller === '__plugin/embyimmichjsv16', 'fresh controller avoids old cached panel logic');
+        check(node('#immichBaseGuide').textContent.indexOf('asset.view') !== -1 &&
+            node('#immichBaseGuide').textContent.indexOf('Account Settings') !== -1 &&
+            node('.albumsSection .guidanceLink') && node('.refreshSection .guidanceLink'),
+            'in-plugin guidance covers API key setup and each main section');
+        var guideLink = node('.baseSetup .guidanceLink');
+        guideLink.click();
+        check(node('#immichBaseGuide').open && !node('.baseSetup').open,
+            'guidance opens a dialog without toggling its section');
+        node('#immichBaseGuide .closeGuidance').click();
+        await waitFor(function () { return !node('#immichBaseGuide').open && root.activeElement === guideLink; }, 'guidance focus restoration');
+        var fieldNote = node('.fieldNote');
+        check(fieldNote.querySelector('summary').textContent === 'ⓘ' &&
+            fieldNote.querySelector('summary').getAttribute('aria-label') && !fieldNote.open,
+            'field notes use named, collapsed information controls');
+        fieldNote.querySelector('summary').click();
+        check(fieldNote.open, 'field note is operable without hovering');
+        check(node('.serverUrl').getAttribute('aria-label') && node('.apiKey').getAttribute('aria-describedby') === 'immichKeyState' &&
+            node('.jobProgress').getAttribute('aria-label'), 'inputs and refresh progress have accessible names and descriptions');
+        check(node('.supportSection a[target="_blank"]').href === 'https://github.com/oconnoradv/EmbyImmich/issues' &&
+            node('.supportSection').nextElementSibling === node('.cleanupSection') &&
+            node('.resetLibraries').closest('.cleanupSection'), 'support precedes bottom library cleanup');
+        var announcements = 0, observer = new MutationObserver(function (changes) { announcements += changes.length; });
+        observer.observe(node('.exportSummary span'), { childList:true, characterData:true, subtree:true });
+        node('form').dispatchEvent(new Event('input', { bubbles:true })); await tick(); observer.disconnect();
+        check(announcements === 0, 'unchanged refresh status is not repeatedly announced');
+        check(!node('.apiKey').value && node('.apiKey').placeholder.indexOf('saved') !== -1, 'key stays private');
+        check(!node('.continueSetup') && !node('.previewManaged') && !node('.createLibrary'), 'redundant workflow controls removed');
+        check(count('/Albums') === 1 && count('/Refresh/Start') === 0, 'opening verified panel loads album names without starting delivery');
+        input('.exportLibraryName', 'Family exports'); input('.directLibraryName', 'Family direct');
+        check(!node('.unsavedNotice').hidden, 'library name edits are tracked as unsaved');
+        lockOnSave = true;
+        save('.saveSettings'); await tick();
+        check(saved.ExportLibraryName === 'Family exports' && saved.DirectLibraryName === 'Family direct',
+            'custom library names are sent with settings');
+        await waitFor(function () { return node('.lockStatus').textContent === 'Locked'; }, 'save relocks settings');
+        lockOnSave = false; node('.settingsUnlock').click();
+        await waitFor(function () { return node('.lockStatus').textContent === 'Unlocked'; }, 'unlock after save');
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.exportLibraryName').value === 'Family exports' && node('.directLibraryName').value === 'Family direct',
+            'custom library names survive reopening');
+        failLock = true; instance.onPause(); instance.onResume();
+        await waitFor(function () { return node('.lockStatus').textContent.indexOf('Cannot read') !== -1; }, 'lock status failure');
+        check(node('.baseFields').disabled && node('.settingsUnlock').disabled && node('.resetSettings').disabled,
+            'unknown server lock state fails closed');
+        failLock = false; instance.onPause(); instance.onResume(); await tick();
+        await waitFor(function () { return node('.lockStatus').textContent === 'Unlocked'; }, 'lock status recovery');
+        var beforeNameReload = count('/Albums');
+        setup.ConnectionVerified = false; setup.Complete = false;
+        instance.onPause(); instance.onResume(); await tick();
+        check(count('/Albums') === beforeNameReload + 1 && node('.selectedAlbum span').textContent.indexOf(album.Name) !== -1 &&
+            node('.selectedAlbum span').textContent.indexOf('unavailable') === -1,
+            'existing saved configuration loads names automatically even without a connection proof');
+        failAlbums = true;
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.selectedAlbum span').textContent.indexOf(album.Name + ' (last known)') !== -1 &&
+            node('.result').dataset.level === 'error' && node('.result').textContent.indexOf('inaccessible') !== -1 &&
+            node('.albumIds').value === album.Id, 'offline reopening preserves cached names and selections while reporting failure');
+        saved.AlbumNames = [];
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.selectedAlbum span').textContent.indexOf('Album name unavailable') !== -1 &&
+            node('.albumIds').value === album.Id, 'legacy configuration without cached names reports unavailability without losing selections');
+        failAlbums = false; setup.ConnectionVerified = true; setup.Complete = true;
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.immichChecklist').hidden && node('.immichWorkspace').classList.contains('setupComplete'),
+            'completed checklist disappears and releases its column');
+        check(Math.abs(node('.immichHeader').getBoundingClientRect().right - node('.baseSetup').getBoundingClientRect().right) < 1,
+            'header version aligns with Base Setup when checklist is hidden');
+        check(node('.directLibraryLink').href.indexOf('parentId=292') !== -1 &&
+            node('.exportLibraryLink').href.indexOf('parentId=294') !== -1, 'library links use current server IDs, not stale sidebar IDs');
+        check(!node('.libraryLinks') && node('.exportSummary .channelHeader .exportLibraryLink') &&
+            node('.directSummary .channelHeader .directLibraryLink') &&
+            node('.conversionSummary h4').textContent === 'Video conversion' &&
+            node('.exportLibraryLink').getAttribute('aria-label') === 'Open Export Library' &&
+            node('.directLibraryLink').getAttribute('aria-label') === 'Open Direct Library',
+            'each accessible library link belongs to its channel header; conversion is unchanged');
+        node('.refreshSection').open = true;
+        for (var channelWidth of [1200, 360]) {
+            document.getElementById('panel').style.width = channelWidth + 'px'; await tick();
+            ['.exportSummary', '.directSummary'].forEach(function (selector) {
+                var header = node(selector + ' .channelHeader'), title = header.querySelector('h4'),
+                    link = header.querySelector('a'), headerBounds = header.getBoundingClientRect(),
+                    titleBounds = title.getBoundingClientRect(), linkBounds = link.getBoundingClientRect();
+                check(Math.abs(titleBounds.top - linkBounds.top) < 3 &&
+                    titleBounds.right <= linkBounds.left && Math.abs(linkBounds.right - headerBounds.right) < 1 &&
+                    linkBounds.right <= node(selector).getBoundingClientRect().right,
+                    selector + ' header keeps the link right-aligned on the title row at ' + channelWidth);
+                link.focus();
+                check(root.activeElement === link && link.tabIndex === 0, selector + ' link remains keyboard-focusable');
+            });
+        }
+        document.getElementById('panel').style.width = '1200px'; await tick();
+        setup.DirectLibraryId = null;
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.directLibraryLink').hidden && !node('.exportLibraryLink').hidden,
+            'each library link remains independently hidden when its ID is unavailable');
+        setup.DirectLibraryId = '292'; setup.ExportLibraryId = null;
+        instance.onPause(); instance.onResume(); await tick();
+        check(!node('.directLibraryLink').hidden && node('.exportLibraryLink').hidden,
+            'Export visibility does not affect the Direct link');
+        setup.ExportLibraryId = '294';
+        instance.onPause(); instance.onResume(); await tick();
+        check(node('.buildVersion').closest('header'), 'version in header');
+        check(node('.buildVersion').closest('form'), 'version shares the settings column instead of the outer layout');
+        await checkBrandLayout();
+        check(node('.immichLogo') && Array.from(root.querySelectorAll('style')).some(function (style) {
+            return style.textContent.indexOf('prefers-reduced-motion') !== -1;
+        }), 'embedded animated logo respects reduced motion');
+        input('.albumSearch', ' OTHER ');
+        node('.albumsSection').open = true;
+        var enabled = node('.selectedAlbum'), disable = node('.selectedAlbum button');
+        check(root.defaultView.getComputedStyle(disable).whiteSpace === 'nowrap' &&
+            disable.getBoundingClientRect().right <= enabled.getBoundingClientRect().right + 1 &&
+            disable.getBoundingClientRect().width > 40, 'Disable button is nonwrapping before manual browsing');
+        node('.browseAlbums').click(); await tick();
+        var rows = root.querySelectorAll('.albumRow');
+        check(rows[0].querySelector('input').getAttribute('aria-label') === 'Export ' + album.Name &&
+            node('.disableAlbum').getAttribute('aria-label') === 'Disable ' + album.Name &&
+            node('.deleteAlbum').getAttribute('aria-label') === 'Delete ' + album.Name,
+            'album controls identify both their action and album');
+        check(rows.length === 2 && rows[0].hidden && !rows[1].hidden, 'existing filter applies after list loading with trim/case folding');
+        check(root.defaultView.getComputedStyle(rows[0]).display === 'none' && rows[0].getBoundingClientRect().height === 0 &&
+            rows[1].getBoundingClientRect().height > 0, 'filter changes actual rendered visibility despite grid styling');
+        check(node('.albumSearch').closest('.availableAlbums'), 'filter belongs to Available Albums');
+        check(!node('.albums img') && !node('.albumHelp'), 'names are text, no album ID controls');
+        check(node('.selectedAlbum span').textContent.indexOf('Export + Direct') !== -1, 'modes independent in one selected row');
+        node('.disableAlbum').click();
+        check(root.activeElement === node('.albumSearch'), 'focus remains useful after the disabled row is rebuilt');
+        check(node('.selectedAlbum span').textContent.indexOf('Disabled') !== -1 &&
+            node('.disabledAlbumIds').value === album.Id && !node('.albumIds').value && !node('.directAlbumIds').value,
+            'Disable retains an inactive saved entry without a deletion request');
+        rows[0].querySelectorAll('input')[0].click(); rows[0].querySelectorAll('input')[1].click();
+        check(!node('.disabledAlbumIds').value, 'selecting delivery modes enables the disabled entry again');
+        input('.albumSearch', '');
+        var boxes = rows[1].querySelectorAll('input');
+        boxes[0].click();
+        check(node('.albumsSection').dataset.level === 'warning' && !node('.unsavedNotice').hidden, 'unsaved album changes yellow');
+        var connections = count('/Connection');
+        save('.saveAlbums'); await tick();
+        check(count('/Connection') === connections && count('/Permissions') === 1, 'album save preserves connection, automatically checks permissions');
+        check(node('.albumsSection').dataset.level === 'success' && !node('.albumsSection').open,
+            'normal album save turns green and collapses');
+        setup.Complete = false; setup.DirectCatalogReady = false;
+        refresh.DirectStatus.MediaVerification = null;
+        instance.onPause(); instance.onResume(); await tick();
+        check(!node('.baseSetup').open && !node('.immichChecklist').hidden,
+            'passed base checks collapse independently of incomplete Direct; checklist reappears');
+        var checklistButton = node('.checkDirect button');
+        checklistButton.focus(); node('form').dispatchEvent(new Event('input', { bubbles:true }));
+        check(root.activeElement === checklistButton && node('.checkDirect button') === checklistButton,
+            'status updates preserve keyboard focus on checklist actions');
+        check(Math.abs(node('.immichHeader').getBoundingClientRect().right - node('.baseSetup').getBoundingClientRect().right) < 1,
+            'header aligns with Base Setup, not the visible checklist');
+        check(node('.directSummary').dataset.level === 'warning', 'legacy index-only Direct completion cannot appear verified green');
+        setup.Complete = true; setup.DirectCatalogReady = true;
+        refresh.DirectStatus = completed('Direct');
+        node('.baseSetup').open = true;
+        save('.saveSettings'); await tick();
+        check(!node('.baseSetup').open && node('.immichChecklist').hidden &&
+            !node('.checkDirect button'), 'successful Base save collapses and completed Direct is not requested again');
+        node('.baseSetup').open = true;
+        var beforeNewerEdit = node('.outputRoot').value;
+        save('.saveSettings');
+        input('.outputRoot', beforeNewerEdit + '-newer');
+        await tick();
+        check(node('.baseSetup').open && !node('.unsavedNotice').hidden, 'successful save does not collapse over newer unsaved edits');
+        input('.outputRoot', beforeNewerEdit);
+        node('.exportRefreshInterval').value = '12'; node('.exportRefreshInterval').dispatchEvent(new Event('change', { bubbles:true }));
+        var permissions = count('/Permissions');
+        save(); await tick();
+        check(saved.ExportRefreshInterval === '12' && count('/Connection') === connections && count('/Permissions') === permissions,
+            'schedule save does not invalidate setup proofs');
+        node('.exportRefreshInterval').value = 'Weekly'; node('.exportRefreshInterval').dispatchEvent(new Event('change', { bubbles:true }));
+        check(!node('.scheduleCalendar').hidden && node('.exportRefreshDay').max === '6', 'weekly calendar controls shown');
+        node('.exportRefreshInterval').value = '12'; save(); await tick();
+        failConnection = true;
+        node('.testConnection').click(); await tick();
+        check(node('.baseSetup').open && node('.baseSetup').dataset.level === 'error' &&
+            node('.apiKey').getAttribute('aria-invalid') === 'true', 'connection error expands red and identifies API key');
+        check(node('.result').textContent.indexOf('private-test-token') === -1, 'error token redacted');
+        failConnection = false; node('.testConnection').click(); await tick();
+        check(node('.baseSetup').dataset.level === 'success', 'resolved setup error clears');
+        failPermissions = true; node('.testPermissions').click(); await tick();
+        check(node('.albumsSection').dataset.level === 'error', 'album permission error is red');
+        failPermissions = false; node('.testPermissions').click(); await tick();
+        check(node('.albumsSection').dataset.level === 'success', 'resolved album error clears');
+        refresh.ExportStatus = Object.assign(completed('Export'), { Conflicts:2 });
+        refresh.DirectStatus = Object.assign(completed('Direct'), { State:'Failed', Error:'Missing index album' });
+        Object.assign(refresh, refresh.DirectStatus);
+        await waitFor(function () { return node('.directSummary').dataset.level === 'error'; }, 'per-mode failure poll');
+        check(node('.exportSummary').dataset.level === 'warning' && node('.refreshSection').dataset.level === 'error' &&
+            node('.refreshSection').open, 'warning and failure independent; worst result colors parent');
+        check(root.defaultView.getComputedStyle(node('.exportSummary')).borderTopColor === 'rgb(229, 182, 55)' &&
+            root.defaultView.getComputedStyle(node('.directSummary')).borderTopColor === 'rgb(216, 91, 91)',
+            'actual rendered channel borders are yellow and red');
+        check(node('.refreshStatus').dataset.error === 'true', 'refresh error styling retained');
+        refresh.DirectStatus = Object.assign(completed('Direct'), { State:'Interrupted', Error:'Restarted' });
+        Object.assign(refresh, refresh.DirectStatus);
+        await waitFor(function () { return node('.directSummary').dataset.level === 'warning'; }, 'interrupted status');
+        check(node('.refreshSection').dataset.level === 'warning', 'interruption is yellow, not success');
+        refresh = { State:'Idle', ExportStatus:completed('Export'), DirectStatus:completed('Direct') };
+        await waitFor(function () { return node('.refreshSection').dataset.level === 'success'; }, 'cleared failure');
+        instance.onPause(); instance.onResume(); await tick();
+        check(!node('.albumsSection').open && node('.albumsSection').dataset.level === 'success',
+            'saved selections remain green and collapsed after reopening');
+        refresh.ExportScheduleMessage = 'Scheduled Export could not start: administrator disabled.';
+        await waitFor(function () { return node('.exportSummary').dataset.level === 'error'; }, 'scheduled start failure');
+        check(node('.refreshSection').dataset.level === 'error', 'previous success cannot hide scheduled start failure');
+        refresh.ExportScheduleMessage = null;
+        await waitFor(function () { return node('.exportSummary').dataset.level === 'success'; }, 'schedule recovered');
+        var priorRefresh = refresh;
+        refresh = Object.assign(completed('Export'), { ExportStatus:completed('Export'),
+            DirectStatus:Object.assign(completed('Direct'), { State:'Failed', Error:'Direct failed' }) });
+        await waitFor(function () { return node('.refreshStatus').dataset.level === 'success' &&
+            node('.refreshSection').dataset.level === 'error'; }, 'independent latest refresh accent');
+        check(root.defaultView.getComputedStyle(node('.refreshStatus')).borderLeftColor ===
+            root.defaultView.getComputedStyle(node('.exportSummary')).borderLeftColor,
+            'completed Export detail is green even when the overall panel is red for Direct');
+        refresh = priorRefresh;
+        await waitFor(function () { return node('.refreshSection').dataset.level === 'success'; }, 'restore refresh results');
+        loseStartResponse = true; node('.refreshDirect').click(); await tick();
+        await waitFor(function () { return node('.jobHeading').textContent.indexOf('Running') !== -1; }, 'uncertain start reconciled');
+        check(count('/Refresh/Start') === 1 && node('.refreshDirect').disabled, 'lost acknowledgement never duplicates refresh');
+        check(!node('.cancelRefresh').hidden && !node('.cancelRefresh').disabled, 'active job can be cancelled');
+        node('.cancelRefresh').click(); await tick();
+        await waitFor(function () { return node('.jobHeading').textContent.indexOf('Cancelling') !== -1; }, 'cancel acknowledgement');
+        check(checkCancelId === 'active-job' && count('/Refresh/Cancel') === 1 && node('.cancelRefresh').disabled &&
+            node('.exportAlbums').disabled, 'cancel targets exact job and retains the active gate in the UI');
+        refresh.State = 'Cancelled'; refresh.CanResume = true; refresh.CompletedAlbums = 1;
+        refresh.DirectStatus.State = 'Cancelled'; refresh.DirectStatus.CanResume = true;
+        await waitFor(function () { return node('.refreshDirect').textContent === 'Resume Direct Channel'; }, 'resume incomplete albums');
+        check(node('.cancelRefresh').hidden && !node('.refreshDirect').disabled &&
+            node('.directSummary').dataset.level === 'warning' &&
+            node('.jobDetails').textContent.indexOf('1 completed albums retained') !== -1, 'cancelled is resumable, not green completion');
+        refresh = { State:'Idle', ExportStatus:completed('Export'), DirectStatus:completed('Direct') };
+        await waitFor(function () { return !node('.resetSettings').disabled; }, 'finished job');
+        var beforeLibraryReset = JSON.stringify(saved);
+        node('.resetLibraries').click();
+        check(node('.resetDialog').open && node('.confirmReset').disabled && !node('.dropResetContents').checked &&
+            node('.resetDescription').textContent.indexOf('Settings remain unchanged') !== -1 &&
+            root.activeElement === node('.cancelReset'),
+            'library-only reset requires fresh confirmation and defaults to retained contents');
+        await checkDialogLayout('.resetDialog', ['.dropResetContents', '.resetVerification']);
+        check(node('.confirmReset').disabled, 'reset stays blocked without acknowledgment');
+        node('.cancelReset').click();
+        check(count('/Libraries/Reset') === 0, 'library reset cancellation does not write');
+        node('.resetLibraries').click(); node('.resetVerification').checked = true;
+        node('.resetVerification').dispatchEvent(new Event('change')); node('.confirmReset').click(); await tick();
+        check(JSON.stringify(saved) === beforeLibraryReset && node('.albumIds').value === saved.AlbumIds &&
+            node('.apiKey').placeholder.indexOf('saved') !== -1, 'library reset leaves saved credentials and selections intact');
+        check(node('.scheduleStatus').textContent.indexOf('paused') !== -1 && !node('.immichChecklist').hidden &&
+            !node('.baseSetup').open, 'library reset pauses scheduling and asks for rebuild without invalidating base setup');
+        var librariesRequest = requests.find(function (item) { return item.url.endsWith('/Libraries/Reset'); });
+        check(JSON.parse(librariesRequest.data).ConfirmLibraries && !JSON.parse(librariesRequest.data).DropContents,
+            'library-only operation uses its distinct safe endpoint with explicit confirmation');
+        node('.albumsSection').open = true;
+        node('.disableAlbum').click(); save('.saveAlbums'); await tick();
+        instance.onPause(); instance.onResume(); await tick();
+        var disabledRow = Array.from(root.querySelectorAll('.selectedAlbum')).find(function (row) {
+            return row.querySelector('span').textContent.indexOf('Disabled') !== -1;
+        });
+        check(disabledRow && saved.DisabledAlbumIds,
+            'disabled album remains visible after saving and reopening the control panel');
+        disabledRow.querySelector('.deleteAlbum').click();
+        check(node('.albumDeleteDialog').open && node('.confirmAlbumDelete').disabled, 'album deletion requires acknowledgment');
+        check(root.activeElement === node('.cancelAlbumDelete'), 'delete dialog initially focuses the safe action');
+        await checkDialogLayout('.albumDeleteDialog', ['.albumDeleteVerification']);
+        var panel = document.getElementById('panel');
+        for (var viewport of [{ width:1900, height:900 }, { width:360, height:240 }]) {
+            panel.style.width = viewport.width + 'px'; panel.style.height = viewport.height + 'px'; await tick();
+            var dialog = node('.albumDeleteDialog'), bounds = dialog.getBoundingClientRect();
+            check(bounds.width <= Math.min(576, viewport.width - 32) + 1 &&
+                Math.abs(bounds.left + bounds.width / 2 - root.defaultView.visualViewport.width / 2) < 1,
+                'delete dialog is proportionately sized and horizontally centered: ' +
+                    JSON.stringify({ width:bounds.width, left:bounds.left, viewport:root.defaultView.innerWidth, client:root.documentElement.clientWidth }));
+            check(bounds.top >= 15 && bounds.bottom <= root.defaultView.visualViewport.height - 15 &&
+                Math.abs(bounds.top + bounds.height / 2 - root.defaultView.visualViewport.height / 2) < 1,
+                'delete dialog stays centered within short and desktop viewports: ' +
+                    JSON.stringify({ top:bounds.top, bottom:bounds.bottom, viewport:root.defaultView.innerHeight,
+                        client:root.documentElement.clientHeight }));
+            check(root.defaultView.getComputedStyle(dialog).overflowY === 'auto' &&
+                node('.confirmAlbumDelete').disabled, 'responsive sizing preserves scrolling and required confirmation');
+        }
+        check(dialog.scrollHeight > dialog.clientHeight, 'short viewport scrolls the full confirmation content');
+        panel.style.width = '1200px'; panel.style.height = '1000px'; await tick();
+        node('.cancelAlbumDelete').click();
+        check(count('/Albums/Delete') === 0, 'canceling album deletion has no server effect');
+        disabledRow.querySelector('.deleteAlbum').click(); node('.albumDeleteVerification').checked = true;
+        node('.albumDeleteVerification').dispatchEvent(new Event('change')); node('.confirmAlbumDelete').click(); await tick();
+        check(count('/Albums/Delete') === 1 && !saved.DisabledAlbumIds &&
+            node('.selectedAlbums').textContent.indexOf('Disabled') === -1, 'confirmed deletion removes inactive entry after server cleanup');
+        for (var remaining = 0; remaining < 3 && node('.deleteAlbum'); remaining++) {
+            node('.deleteAlbum').click();
+            node('.albumDeleteVerification').checked = true;
+            node('.albumDeleteVerification').dispatchEvent(new Event('change'));
+            node('.confirmAlbumDelete').click(); await tick();
+        }
+        check(!node('.deleteAlbum'), 'all remaining saved albums deleted');
+        check(node('.baseSetup').dataset.level === 'success' && node('.albumsSection').dataset.level === 'warning' &&
+            node('.albumsSummary').textContent.indexOf('Select albums') !== -1,
+            'last album deletion keeps valid base green while albums need selection despite unverified album permissions');
+        input('.outputRoot', '/new-unsaved-output');
+        check(node('.baseSetup').dataset.level === 'warning', 'genuine unsaved base edits remain visible');
+        input('.outputRoot', '/output');
+        check(node('.baseSetup').dataset.level === 'success', 'restoring saved base values restores readiness');
+        node('.browseAlbums').click(); await tick();
+        var available = node('.albumRow input'); available.click(); save('.saveAlbums'); await tick();
+        var savedBeforeFailure = JSON.stringify(saved);
+        failCleanup = true;
+        node('.resetLibraries').click(); node('.dropResetContents').checked = true;
+        node('.resetVerification').checked = true; node('.resetVerification').dispatchEvent(new Event('change'));
+        node('.confirmReset').click(); await tick();
+        check(JSON.stringify(saved) === savedBeforeFailure && node('.result').dataset.level === 'error' &&
+            node('.result').textContent.indexOf('may already have been removed') !== -1,
+            'partial cleanup failure preserves saved selections and reports possible removal');
+        failCleanup = false;
+        node('.resetLibraries').click();
+        node('.dropResetContents').checked = true;
+        node('.resetVerification').checked = true;
+        node('.resetVerification').dispatchEvent(new Event('change'));
+        node('.confirmReset').click(); await tick();
+        check(!saved.AlbumIds && !saved.DirectAlbumIds && !saved.DisabledAlbumIds &&
+            node('.selectedAlbums').textContent.indexOf('No albums saved') !== -1 &&
+            node('.albums').querySelectorAll('.albumRow').length === 2,
+            'opted-in cleanup clears saved selections but reloads available Immich albums');
+        node('.resetSettings').click();
+        check(node('.resetDialog').open && node('.confirmReset').disabled && !node('.dropResetContents').checked, 'reset requires verification and defaults to retain');
+        node('.cancelReset').click();
+        check(count('/Settings/Reset') === 0, 'reset cancellation does not write');
+        node('.resetSettings').click(); node('.resetVerification').checked = true;
+        node('.resetVerification').dispatchEvent(new Event('change')); node('.confirmReset').click(); await tick();
+        var resetRequest = requests.find(function (item) { return item.url.endsWith('/Settings/Reset'); });
+        var reset = JSON.parse(resetRequest.data);
+        check(reset.Confirm && reset.ConfirmLibraries && !reset.DropContents, 'backend confirmation and retention sent explicitly');
+        check(node('.baseSetup').open && node('.albumsSection').open && node('.albumsSection').dataset.level === 'warning', 'reset restores incomplete setup');
+        input('.exportLibraryName', 'Renamed exports'); failSavedNames = true;
+        save('.saveSettings'); await tick();
+        await waitFor(function () { return node('.lockStatus').textContent === 'Locked'; }, 'failed rename relocks');
+        check(saved.ExportLibraryName === 'Renamed exports' && node('.result').textContent.indexOf('Settings were saved') !== -1 &&
+            node('.unsavedNotice').hidden, 'partial rename failure reloads the actual saved settings');
+        await waitFor(function () { return !node('.settingsUnlock').disabled; }, 'unlock after partial rename');
+        node('.settingsUnlock').click(); await waitFor(function () { return node('.lockStatus').textContent === 'Unlocked'; }, 'unlock rename retry');
+        node('.applyLibraryNames').click(); await tick();
+        check(count('/Libraries/Names/Apply') === 1 && node('.result').textContent === 'Names applied.',
+            'saved library names can be retried after a partial failure');
+        instance.onPause();
+        check(!node('.resetDialog').open, 'leaving closes reset dialog');
+        document.getElementById('test-result').dataset.reducedMotion =
+            String(root.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        document.getElementById('test-result').textContent = 'PASS: simple automatic-failure and one-description enhancement reporting, review gating/reset, exact reviewed destinations/previews, popup fallbacks, bounded Unicode compact drafts with full local reports, clipboard fallbacks, no private data or uploads, transparent delivery branding and README reuse, accessible About link, 320px reflow and 200% text scaling, reduced-motion preference, combined refresh sequencing/eligibility/outcomes/cancellation/recovery, responsive accessible dialogs, saved names, setup/checklist, saved albums, status colors/times, filtering, auto-checks, schedule, cancellation, reset safety and request recovery';
+        var visual = new URLSearchParams(location.search).get('visual');
+        if (visual === 'reset' || visual === 'delete') {
+            var width = new URLSearchParams(location.search).get('width');
+            document.getElementById('panel').style.cssText = 'width:' + (width === '360' ? '360px' : '100%') + ';height:100vh;border:0';
+            document.body.style.margin = '0';
+            root.documentElement.style.colorScheme = new URLSearchParams(location.search).get('theme') || 'light';
+            root.querySelector(visual === 'reset' ? '.resetDialog' : '.albumDeleteDialog').showModal();
+            root.querySelector(visual === 'reset' ? '.cancelReset' : '.cancelAlbumDelete').focus();
+        }
+    } catch (error) {
+        if (instance) instance.onPause();
+        document.getElementById('test-result').textContent = 'FAIL: ' + error.message + '\n' + error.stack;
+    }
+}());
+</script>

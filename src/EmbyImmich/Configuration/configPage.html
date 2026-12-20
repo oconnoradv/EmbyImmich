@@ -1,0 +1,267 @@
+<div is="emby-scroller" class="view flex flex-direction-column scrollFrameY flex-grow" data-horizontal="false" data-forcescrollbar="true" data-centerfocus="true" data-bindheader="true" data-controller="__plugin/embyimmichjsv16" data-title="Immich">
+ <div class="scrollSlider flex-grow flex-direction-column padded-left padded-left-page padded-right padded-top-page padded-bottom-page settingsContainer">
+  <style>
+   .immichWorkspace { max-width:1100px; margin:auto; }
+   .immichWorkspace [hidden] { display:none !important; }
+   .immichHeader { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1em; width:100%; }
+   .immichBrand { display:flex; flex-wrap:wrap; align-items:center; gap:1em; min-width:0; max-width:100%; }
+   .immichBrandText { min-width:0; overflow-wrap:anywhere; }
+   .immichBrand h2 { margin:0; }
+   .immichBrandText p { margin:.25em 0 0; }
+   .immichVersion { display:flex; flex-direction:column; align-items:flex-end; gap:.25em; margin-left:auto; min-width:0; text-align:right; }
+   .headerAbout { color:inherit; text-decoration:underline; }
+   .immichLogo { width:190px; height:72px; flex:none; background:transparent; opacity:1; }
+   .immichFlower { transform-origin:34px 36px; animation:immichRotate 24s linear infinite; }
+   .immichTile { animation:immichTransfer 6s ease-in-out infinite; }
+   .immichTile.second { animation-delay:3s; opacity:0; }
+   .immichReceiver { animation:immichReceive 6s ease-in-out infinite; }
+   @keyframes immichRotate { to { transform:rotate(360deg); } }
+   @keyframes immichTransfer { 0%,10% { opacity:0; transform:translateX(0); } 20% { opacity:1; } 75% { opacity:1; } 90%,100% { opacity:0; transform:translateX(74px); } }
+   @keyframes immichReceive { 0%,70%,100% { opacity:.8; } 85% { opacity:1; } }
+   .immichLayout { display:grid; grid-template-columns:minmax(0,1fr) 250px; gap:1em; align-items:start; }
+   .immichWorkspace.setupComplete .immichLayout { grid-template-columns:minmax(0,1fr); }
+   .immichLayout form { min-width:0; margin:0; }
+   .immichChecklist { border:1px solid #80808060; border-radius:.7em; padding:1em; position:sticky; top:1em; margin-top:calc(72px + .35em); }
+   .immichChecklist h3 { margin-top:0; }
+   .checkStep { margin:.6em 0; }
+   .checkStep button { display:block; margin-top:.3em; }
+   .immichActions { display:flex; flex-wrap:wrap; gap:.6em; margin:.6em 0; }
+   .statusLockRow { display:flex; flex-wrap:wrap; align-items:center; gap:.6em; }
+   .statusLockRow > .result { flex:1 1 22rem; min-width:min(100%,22rem); box-sizing:border-box; }
+   .settingsLockBar { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:.6em; min-width:0; margin:.5em 0 .5em auto; overflow-wrap:anywhere; }
+   .settingsFields { border:0; padding:0; margin:0; min-width:0; }
+   .settingsSwitch { display:inline-flex; align-items:center; gap:.5em; cursor:pointer; }
+   .settingsUnlock { appearance:none; -webkit-appearance:none; position:relative; flex:none; width:2.4em; height:1.3em; margin:0; border:2px solid currentColor; border-radius:1em; background:transparent; color:inherit; cursor:pointer; }
+   .settingsUnlock::before { content:""; position:absolute; width:.75em; height:.75em; top:50%; left:.15em; transform:translateY(-50%); border-radius:50%; background:currentColor; }
+   .settingsUnlock:checked::before { left:auto; right:.15em; }
+   .settingsUnlock:disabled { opacity:.5; cursor:not-allowed; }
+   .settingsUnlock:focus-visible, .lockInfo summary:focus-visible, .confirmationChoice input:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+   .lockInfo { position:relative; }
+   .lockInfo summary { cursor:pointer; list-style:none; line-height:1; }
+   .lockInfo summary::-webkit-details-marker { display:none; }
+   .settingsLockHelp { position:absolute; z-index:2; right:0; width:min(19rem,calc(100vw - 3rem)); box-sizing:border-box; margin:.5em 0 0; padding:.7em; background:Canvas; color:CanvasText; border:1px solid currentColor; border-radius:.4em; font-size:.9em; }
+   .immichPanel { border:2px solid #80808060; border-radius:.7em; padding:.8em; margin:.35em 0; position:relative; }
+   .immichWorkspace [data-level="success"] { border-color:#52a65b; }
+   .immichWorkspace [data-level="warning"] { border-color:#e5b637; }
+   .immichWorkspace [data-level="error"] { border-color:#d85b5b; }
+   .immichWorkspace [data-level="running"] { border-color:#579de0; }
+   .advancedSettings { border:1px solid orange; background:transparent; border-radius:.7em; padding:.8em; margin:.6em 0 0; position:relative; }
+   .immichPanel > summary, .advancedSettings > summary { cursor:pointer; font-weight:bold; padding-right:5.5em; }
+   .guidanceLink { position:absolute; top:.8em; right:.8em; color:inherit; font-weight:normal; text-decoration:underline; }
+   .cleanupWarning { border-left:3px solid #d85b5b; background:#d85b5b15; padding:.7em; }
+   .fieldNote { margin:.15em 0 .6em; }
+   .fieldNote > summary { display:inline-block; cursor:pointer; font-size:1.15em; line-height:1; }
+   .fieldNote > p { margin:.35em 0; max-width:42em; }
+   .guidanceLink:focus-visible, .fieldNote > summary:focus-visible, .headerAbout:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+   .panelState { display:block; font-weight:normal; font-size:.9em; margin-top:.25em; white-space:pre-wrap; }
+   .albumRow { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.7em; padding:.7em 0; border-bottom:1px solid #80808040; align-items:center; }
+   .albumChoices { display:flex; flex-wrap:wrap; gap:.7em; }
+   .albumHeading { min-width:0; overflow-wrap:anywhere; }
+   .albumColumns, .channelSummaries { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1em; }
+   .selectedAlbum { display:flex; align-items:center; justify-content:space-between; gap:.5em; padding:.7em 0; min-width:0; }
+   .selectedAlbum span { flex:1; min-width:0; overflow-wrap:anywhere; }
+   .selectedAlbum button { flex:0 0 auto; white-space:nowrap; word-break:normal; overflow-wrap:normal; }
+   .channelResult { border:2px solid #80808060; border-radius:.5em; padding:.6em; white-space:pre-wrap; overflow-wrap:anywhere; }
+   .channelResult h4 { margin:0 0 .4em; }
+   .channelHeader { display:flex; flex-wrap:wrap; align-items:baseline; gap:.3em .7em; margin:0 0 .4em; }
+   .refreshDashboard .channelHeader h4 { margin:0; }
+   .channelHeader a { margin-left:auto; text-align:right; }
+   .refreshDashboard { border:1px solid #80808060; border-radius:.5em; padding:.8em; margin:.65em 0; }
+   .refreshDashboard h3, .refreshDashboard h4 { margin:.25em 0 .5em; }
+   .refreshStatus progress { width:100%; }
+   .result, .jobDetails { white-space:pre-wrap; overflow-wrap:anywhere; }
+   .result { border:2px solid; border-radius:.5em; padding:.7em; margin:.5em 0; }
+   .result[data-level="warning"] { background:#e5b63720; }
+   .result[data-level="error"] { background:#d85b5b15; }
+   .refreshStatus { border-left:4px solid #80808060; padding-left:1em; }
+   dialog.albumDeleteDialog, dialog.resetDialog, dialog.guidanceDialog, dialog.conversionDialog, dialog.failureReportDialog { position:fixed; inset:0; width:min(36rem,calc(100% - 2rem)); max-width:calc(100% - 2rem); height:fit-content; max-height:calc(100% - 2rem); box-sizing:border-box; margin:auto; padding:1.25rem; overflow-y:auto; overflow-wrap:anywhere; border-radius:.7em; }
+   .diagnosticPreview, .issuePreview, .issueFullPreview { width:100%; min-height:14rem; box-sizing:border-box; }
+   .failureReportDialog .inputContainer input, .failureReportDialog select, .failureReportDialog .inputContainer textarea { width:100%; box-sizing:border-box; }
+   .failureReportDialog .inputContainer textarea { min-height:5em; }
+   .failureReportDialog input:focus-visible, .failureReportDialog select:focus-visible, .failureReportDialog textarea:focus-visible, .failureReportDialog button:focus-visible, .failureReportDialog a:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+   .confirmationChoice { display:flex; align-items:flex-start; gap:.65em; margin:.8em 0; cursor:pointer; }
+   .confirmationChoice input { appearance:none; -webkit-appearance:none; position:static; flex:none; width:1.2em; height:1.2em; margin:.1em 0 0; border:2px solid currentColor; border-radius:.2em; background:transparent; color:inherit; opacity:1; cursor:pointer; }
+   .confirmationChoice input:checked { background:currentColor; }
+   .confirmationChoice input:checked::after { content:""; display:block; width:.35em; height:.65em; margin:-.05em 0 0 .28em; border:solid Canvas; border-width:0 2px 2px 0; transform:rotate(45deg); }
+   [aria-invalid="true"] { outline:2px solid #d85b5b; }
+   .apiKeyState, .selectionSummary, .buildVersion { font-size:.9em; opacity:.85; }
+   @media(max-width:850px) { .immichLayout { grid-template-columns:1fr; } .immichChecklist { position:static; grid-row:1; margin-top:0; } .albumColumns, .albumRow, .channelSummaries { grid-template-columns:1fr; } }
+   @media(prefers-reduced-motion:reduce) { .immichFlower, .immichTile, .immichReceiver { animation:none; } .immichTile.second { display:none; } }
+  </style>
+  <div class="immichWorkspace">
+   <div class="immichLayout">
+    <form class="fieldsets">
+   <header class="immichHeader"><div class="immichBrand">
+    <svg class="immichLogo" viewBox="0 0 190 72" role="img" aria-label="One-way Immich to Emby delivery">
+     <g class="immichFlower" fill="#f49fbc"><ellipse cx="34" cy="21" rx="7" ry="15"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(60 34 36)" fill="#f7bb57"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(120 34 36)" fill="#7fc982"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(180 34 36)" fill="#74b7db"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(240 34 36)" fill="#a494df"/><ellipse cx="34" cy="21" rx="7" ry="15" transform="rotate(300 34 36)"/></g>
+     <path d="M70 36h61m-7-5 7 5-7 5" fill="none" stroke="#a0a0a0" stroke-width="2"/>
+     <g class="immichTile"><rect x="62" y="25" width="24" height="20" rx="3" fill="#74b7db"/><path d="m65 41 7-8 5 5 4-4 3 7" fill="none" stroke="white" stroke-width="2"/></g>
+     <g class="immichTile second"><rect x="62" y="25" width="24" height="20" rx="3" fill="#f7bb57"/><path d="m65 41 7-8 5 5 4-4 3 7" fill="none" stroke="white" stroke-width="2"/></g>
+     <g class="immichReceiver"><rect x="146" y="14" width="40" height="44" rx="10" fill="#52a65b"/><path d="m158 24 19 12-19 12z" fill="white"/></g>
+    </svg><div class="immichBrandText"><h2>EmbyImmich</h2><p>Independent Emby plugin</p></div></div><div class="immichVersion"><span class="buildVersion"></span><a class="headerAbout" href="https://github.com/oconnoradv/EmbyImmich" target="_blank" rel="noopener noreferrer" aria-label="About EmbyImmich on GitHub (opens in a new tab)">About</a></div></header>
+   <div class="statusLockRow">
+   <p class="result" role="status" aria-live="polite" hidden></p>
+   <div class="settingsLockBar">
+    <label class="settingsSwitch"><span>Settings</span><input class="settingsUnlock" type="checkbox" role="switch" aria-label="Unlock settings" aria-describedby="immichLockStatus immichLockHelp" disabled /></label>
+    <span id="immichLockStatus" class="lockStatus" role="status">Checking settings lock...</span>
+    <details class="lockInfo"><summary aria-label="Settings lock information">ⓘ</summary><p id="immichLockHelp" class="settingsLockHelp">Unlock to change settings or clean up libraries. Saving or starting a refresh locks settings again. Refresh and cancellation remain available while locked.</p></details>
+   </div>
+   </div>
+   <p class="unsavedNotice result" data-level="warning" role="status" hidden>Unsaved changes. Save settings before testing or refreshing.</p>
+     <details class="immichPanel baseSetup" open><summary>Base Setup<a class="guidanceLink" href="#immichBaseGuide" aria-haspopup="dialog" aria-label="Base Setup guidance">Guidance</a><span class="baseSummary panelState"></span></summary>
+      <p class="setupState" role="status" aria-live="polite">Reading setup status...</p>
+      <fieldset class="settingsFields baseFields" disabled><div class="fieldset-fields">
+       <div class="inputContainer fieldset-field"><input is="emby-input" class="serverUrl" type="url" label="Immich server URL" aria-label="Immich server URL" required /></div>
+       <details class="fieldNote"><summary aria-label="Immich server URL information">ⓘ</summary><p>Use the address the Emby server can reach, without /api. HTTPS is recommended.</p></details>
+       <div class="inputContainer fieldset-field"><input is="emby-input" class="apiKey" type="password" label="Immich API key (leave blank to keep saved key)" aria-label="Immich API key, leave blank to keep saved key" aria-describedby="immichKeyState" autocomplete="new-password" /></div>
+       <p id="immichKeyState" class="apiKeyState" role="status"></p>
+       <details class="fieldNote"><summary aria-label="Immich API key information">ⓘ</summary><p>Create a read-only key in Immich Account Settings. The key is stored on Emby; protect the configuration directory and backups.</p></details>
+       <label class="checkboxContainer fieldset-field"><input is="emby-checkbox" class="allowHttp" type="checkbox" /><span>Allow unencrypted HTTP (trusted networks only)</span></label>
+       <div class="inputContainer fieldset-field"><input is="emby-input" class="outputRoot" type="text" label="Dedicated output directory on the Emby server (Export only)" aria-label="Dedicated output directory on the Emby server, Export only" /></div>
+       <details class="fieldNote"><summary aria-label="Export output directory information">ⓘ</summary><p>Choose an existing, dedicated, empty directory writable by Emby. Direct does not require this directory.</p></details>
+       <div class="inputContainer fieldset-field"><input is="emby-input" class="exportLibraryName" type="text" label="Export library name" aria-label="Export library name" maxlength="100" required /></div>
+       <div class="inputContainer fieldset-field"><input is="emby-input" class="directLibraryName" type="text" label="Direct library name" aria-label="Direct library name" maxlength="100" required /></div>
+       <details class="fieldNote"><summary aria-label="Library names information">ⓘ</summary><p>Choose distinct names for the Emby libraries. Existing plugin-owned libraries are renamed without changing content. If applying names fails, check Emby's library configuration, unlock settings, then retry.</p><button is="emby-button" type="button" class="raised applyLibraryNames">Retry applying saved library names</button></details>
+       <label class="checkboxContainer fieldset-field"><input is="emby-checkbox" class="exportPhotos" type="checkbox" /><span>Export photos</span></label>
+       <label class="checkboxContainer fieldset-field"><input is="emby-checkbox" class="exportVideos" type="checkbox" /><span>Export videos</span></label>
+       <label class="checkboxContainer fieldset-field"><input is="emby-checkbox" class="normalizeExportVideos" type="checkbox" checked /><span>Use existing legacy playback copies when available</span></label>
+       <details class="fieldNote"><summary aria-label="Video conversion information">ⓘ</summary><p>Videos needing conversion require approval before import; scheduled imports skip them until reviewed. Approved videos are converted in the background using Emby's configured ffmpeg. A verified MP4 replaces the managed export; Immich originals are unchanged. Converted videos retain one audio track, preferring AAC. Existing playback copies can still be used until replaced.</p></details>
+      </div></fieldset>
+      <div class="immichActions"><button is="emby-button" type="submit" class="raised button-submit saveSettings"><span>Save settings</span></button></div>
+      <details class="advancedSettings"><summary>Advanced settings<a class="guidanceLink" href="#immichAdvancedGuide" aria-haspopup="dialog" aria-label="Advanced settings guidance">Guidance</a></summary>
+       <fieldset class="settingsFields advancedFields" disabled>
+       <label class="checkboxContainer"><input is="emby-checkbox" class="showSetupTools" type="checkbox" /><span>Show setup checks for troubleshooting</span></label>
+       <div class="inputContainer"><input is="emby-input" class="embyPublicUrl" type="url" label="Optional Emby loopback URL override" aria-label="Optional Emby loopback URL override" /></div>
+       <details class="fieldNote"><summary aria-label="Emby loopback URL information">ⓘ</summary><p>Normally leave this blank. Use Emby's address inside its server/container, not the Immich address. No /emby path is appended. Save and refresh Direct after changing it.</p></details>
+       <div class="setupTools immichActions"><button is="emby-button" type="button" class="raised testConnection">Test Connection</button><button is="emby-button" type="button" class="raised testPermissions">Check Selected Album Permissions</button></div>
+       <p>Refresh diagnostics, including failed stages and retained conflicts, appear in Refresh Channels. Immich is always read-only.</p>
+       </fieldset>
+      </details>
+     </details>
+     <details class="immichPanel albumsSection" open><summary>Immich Albums<a class="guidanceLink" href="#immichAlbumsGuide" aria-haspopup="dialog" aria-label="Immich Albums guidance">Guidance</a><span class="albumsSummary panelState"></span></summary>
+      <p>Select Export and/or Direct, then save. Direct streams originals; Emby caches bounded photo previews and video thumbnails.</p>
+      <p class="cleanupWarning">Known Emby issue, deferred for local retesting: Emby's native image endpoints can return photos and artwork from Direct and Export without credentials. This testing build does not protect private artwork. Private use requires verified Emby or deployment controls that authenticate and authorize image delivery and prevent direct-port bypass. Library visibility alone is insufficient; changing Immich membership or selections does not immediately revoke cached images. Users do not need to sign in to Immich: only the Emby server uses the read-only API key.</p>
+      <fieldset class="settingsFields albumFields" disabled>
+      <input class="albumIds" type="hidden" /><input class="directAlbumIds" type="hidden" /><input class="disabledAlbumIds" type="hidden" />
+      <p class="selectionSummary" role="status"></p>
+      <div class="albumColumns"><div class="availableAlbums"><h4>Available Albums</h4>
+       <button is="emby-button" type="button" class="raised browseAlbums">Browse Immich Albums</button>
+       <div class="inputContainer"><input is="emby-input" class="albumSearch" type="search" label="Filter Albums by Name" aria-label="Filter albums by name" /></div><div class="albums"></div>
+      </div><div><h4>Saved Albums</h4><div class="selectedAlbums"></div><p>Disable stops future delivery after saving and retains this entry and exported files. Select a delivery mode to enable it again. Delete removes the saved entry and managed Emby content, never Immich originals.</p></div></div>
+      </fieldset>
+      <div class="immichActions"><button is="emby-button" type="submit" class="raised saveAlbums">Save settings</button></div>
+     </details>
+     <details class="immichPanel refreshSection" open><summary>Refresh Channels<a class="guidanceLink" href="#immichRefreshGuide" aria-haspopup="dialog" aria-label="Refresh Channels guidance">Guidance</a><span class="refreshSummary panelState"></span></summary>
+      <div class="refreshDashboard">
+      <h3>Channel status</h3>
+      <div class="channelSummaries"><section class="exportSummary channelResult"><div class="channelHeader"><h4>Export</h4><a class="exportLibraryLink" aria-label="Open Export Library" hidden>Open Library</a></div><span role="status"></span><button type="button" class="raised reportFailure reportExport" data-operation="Export" aria-label="Report Export failure" hidden>Report this failure</button></section><section class="directSummary channelResult"><div class="channelHeader"><h4>Direct</h4><a class="directLibraryLink" aria-label="Open Direct Library" hidden>Open Library</a></div><span role="status"></span><button type="button" class="raised reportFailure reportDirect" data-operation="Direct" aria-label="Report Direct failure" hidden>Report this failure</button></section><section class="conversionSummary channelResult" role="status"><h4>Video conversion</h4><span></span><button type="button" class="raised reportFailure reportConversion" data-operation="Conversion" aria-label="Report conversion failure" hidden>Report this failure</button></section></div>
+      <h3>Refresh activity</h3>
+      <section class="refreshStatus" role="status" aria-live="polite" aria-atomic="true"><h3 class="jobHeading">Reading server refresh status...</h3><progress class="jobProgress" aria-label="Refresh progress" hidden></progress><p class="jobDetails"></p></section>
+      <button is="emby-button" type="button" class="raised reviewConversions" hidden>Review videos needing conversion</button>
+      <h3>Actions</h3>
+      <div class="immichActions"><button is="emby-button" type="button" class="raised exportAlbums">Refresh Export Channel</button><button is="emby-button" type="button" class="raised refreshDirect">Refresh Direct Channel</button><button is="emby-button" type="button" class="raised refreshBoth">Refresh Both</button><button is="emby-button" type="button" class="raised cancelRefresh" hidden>Cancel refresh</button><button is="emby-button" type="button" class="raised cancelConversions" hidden>Cancel conversion</button><button is="emby-button" type="button" class="raised resumeConversions" hidden>Resume conversion</button></div>
+      <p>Refresh runs on Emby. Do not edit output during refresh; verify playback in your clients.</p>
+      </div>
+      <fieldset class="settingsFields scheduleFields" disabled>
+      <div class="inputContainer"><label>Export refresh schedule <select class="exportRefreshInterval"><option value="Disabled">Disabled (manual)</option><option value="1">Every 1 hour</option><option value="2">Every 2 hours</option><option value="3">Every 3 hours</option><option value="6">Every 6 hours</option><option value="12">Every 12 hours</option><option value="Weekly">Weekly</option><option value="Monthly">Monthly</option></select></label></div>
+      <details class="fieldNote"><summary aria-label="Export schedule information">ⓘ</summary><p>Scheduled refresh applies to Export only and uses the Emby server's time. Save to apply changes.</p></details>
+      <div class="scheduleCalendar" hidden><label>Time on Emby server <input class="exportRefreshTime" type="time" value="09:00" /></label><label class="scheduleDayLabel">Day <input class="exportRefreshDay" type="number" min="0" max="31" value="1" /></label><p>Weekly: 0 Sunday through 6 Saturday. Monthly: 1-31; shorter months use their last day. Save to apply.</p></div>
+      <p class="scheduleStatus" role="status"></p>
+      <div class="immichActions"><button is="emby-button" type="submit" class="raised saveSchedule">Save settings</button></div>
+      </fieldset>
+     </details>
+     <details class="immichPanel supportSection"><summary>EmbyImmich Plugin Support (GitHub)<a class="guidanceLink" href="#immichSupportGuide" aria-haspopup="dialog" aria-label="Plugin support guidance">Guidance</a></summary>
+      <p>Report a problem or request an enhancement on GitHub.</p>
+      <div class="immichActions"><button is="emby-button" type="button" class="raised reportIssue">Report a problem</button><button is="emby-button" type="button" class="raised reportEnhancement">Request an enhancement</button></div>
+      <a href="https://github.com/oconnoradv/EmbyImmich/issues" target="_blank" rel="noopener noreferrer">Browse existing issues on GitHub</a>
+     </details>
+     <details class="immichPanel cleanupSection"><summary>Immich Library Cleanup<a class="guidanceLink" href="#immichCleanupGuide" aria-haspopup="dialog" aria-label="Library cleanup guidance">Guidance</a></summary>
+      <p>Remove plugin-created libraries or reset settings without changing Immich.</p>
+      <p class="cleanupWarning"><strong>Cleanup may remove Emby libraries and, if explicitly selected, managed local copies.</strong> Back up Emby before proceeding. Modified and unmanaged files are protected.</p>
+      <div class="immichActions"><button is="emby-button" type="button" class="raised resetLibraries">Reset Immich Libraries</button><button is="emby-button" type="button" class="raised resetSettings">Factory Reset</button></div>
+     </details>
+    </form>
+    <aside class="immichChecklist" aria-label="Initial setup checklist"><h3>Initial setup checklist</h3><p>Start with Base Setup guidance for the Immich API key and field instructions, then follow the remaining steps below.</p><p class="checklistHint"></p>
+     <div class="checkStep checkSaved"></div><div class="checkStep checkConnection"></div><div class="checkStep checkAlbums"></div><div class="checkStep checkPermissions"></div><div class="checkStep checkExport"></div><div class="checkStep checkDirect"></div>
+     <p>Green setup verifies server readiness. Test photo viewing, slideshow and video playback separately in your Emby clients.</p>
+    </aside>
+   </div>
+  </div>
+  <dialog id="immichBaseGuide" class="guidanceDialog" aria-labelledby="immichBaseGuideTitle">
+   <h2 id="immichBaseGuideTitle">Base Setup guidance</h2>
+   <ol>
+    <li>Sign in to Immich as a user who can access the albums. Open the user menu, choose Account Settings, then create an API key under API Keys.</li>
+    <li>Grant read-only album and asset access, including <code>album.read</code>, <code>asset.read</code>, <code>asset.view</code> and <code>asset.download</code>. Permission names and options can vary by Immich version. Copy the key when it is shown; do not grant write permissions.</li>
+    <li>Enter the Immich server URL as Emby can reach it, without <code>/api</code>. Enter the key and save. Leave the key blank on later saves to keep the existing key.</li>
+    <li>For Export, enter an existing, dedicated, empty directory on the Emby server with write access. Select the media types to include. Direct does not require this directory. Set the library names to use in Emby.</li>
+    <li>Choose albums, save, then refresh each selected channel. Check the checklist and test playback in an Emby client.</li>
+   </ol><button type="button" class="raised closeGuidance">Close guidance</button>
+  </dialog>
+  <dialog id="immichAdvancedGuide" class="guidanceDialog" aria-labelledby="immichAdvancedGuideTitle">
+   <h2 id="immichAdvancedGuideTitle">Advanced settings guidance</h2><p>Use setup checks to retry connection or album permission verification. Leave the loopback override blank unless Emby cannot reach its own local address. Library cleanup and reset are at the bottom of this page.</p><button type="button" class="raised closeGuidance">Close guidance</button>
+  </dialog>
+  <dialog id="immichAlbumsGuide" class="guidanceDialog" aria-labelledby="immichAlbumsGuideTitle">
+   <h2 id="immichAlbumsGuideTitle">Immich Albums guidance</h2><p>Browse accessible albums and select Export, Direct, or both for each album. Export keeps managed local copies; Direct original-media handoffs are administrator-only. Save selections before refreshing. Disable retains the entry; Delete requires confirmation and never deletes Immich originals.</p><p>Users sign in to Emby, not Immich. Only Emby uses the read-only Immich key. Emby's native image endpoints can deliver photos and artwork from both modes without credentials. This known upstream issue is deferred for local retesting, not fixed. Private use still requires verified Emby or deployment controls that authenticate and authorize image delivery and prevent direct-port bypass. Library visibility and image tags alone do not meet this requirement. Changing Immich membership or selections does not immediately revoke cached images.</p><button type="button" class="raised closeGuidance">Close guidance</button>
+  </dialog>
+  <dialog id="immichRefreshGuide" class="guidanceDialog" aria-labelledby="immichRefreshGuideTitle">
+   <p>Refresh Both runs Export, then Direct, on Emby using verified saved setup and albums selected for both channels. Individual refresh controls remain available. Export errors do not prevent Direct being attempted, except cancellation or authorization failure. Review each channel's outcome; an old Direct result is not the queued channel's result. Cancel stops active work and the remaining channel. Video registration now explicitly persists native image metadata and checks a fresh index result before reporting success. Report this failure beside a failed channel opens sanitized diagnostics for review and a prefilled GitHub issue draft; nothing is uploaded or submitted automatically.</p>
+   <h2 id="immichRefreshGuideTitle">Refresh Channels guidance</h2><p>After saving selections, refresh each selected channel. Progress and errors remain here if you leave the page. Cancel waits for active work to stop; a later refresh resumes from the first incomplete album after rechecking. The schedule applies only to Export and uses the Emby server's time.</p><p>Refresh fills missing Direct photo previews and Direct/Export video thumbnails from Immich. Existing artwork is preserved. Missing video thumbnails are reported without blocking playable videos; check the saved key's asset.view permission, album access and Emby's image cache, then refresh again. No library recreation or video reconversion is required. Plugin-owned top-level libraries receive distinct Direct/Export covers when no custom cover is set.</p><p>Manual Export asks once whether to schedule conversion for all affected videos or skip them. Scheduled Export skips them and shows partial status; use Review videos needing conversion to decide later. Previously exported copies are retained when skipped. Approved videos convert in the background, replacing managed exports only; Immich originals are unchanged. Conversion keeps one audio track, preferring AAC. Cancel conversion pauses it; Resume conversion retries approved work. Verify client playback separately.</p><button type="button" class="raised closeGuidance">Close guidance</button>
+  </dialog>
+  <dialog id="immichSupportGuide" class="guidanceDialog" aria-labelledby="immichSupportGuideTitle">
+   <h2 id="immichSupportGuideTitle">Plugin support guidance</h2><p>Choose Report a problem or Request an enhancement in Support and describe it. Report this failure already includes the channel, stage and sanitized error; no manual fields are required. Additional details and diagnostic downloads are optional. Review the displayed issue, confirm that you reviewed it, then choose Open GitHub issue. Automatic diagnostics contain only allowlisted summaries and numerical progress, not raw logs, album/asset names, keys, server URLs or local paths. Review your own text for personal information too.</p><p>The repository is public, but GitHub requires its own sign-in to submit; Emby sign-in does not sign you into GitHub. If a new tab does not appear, use the reviewed issue link shown after opening. Long reports open a compact prefilled issue with the exact text shown for review; the full report remains available locally in optional diagnostics. No clipboard or JSON step is required. Nothing is uploaded or submitted automatically.</p><button type="button" class="raised closeGuidance">Close guidance</button>
+  </dialog>
+  <dialog class="failureReportDialog" aria-labelledby="immichFailureReportTitle" aria-describedby="immichFailureReportDescription">
+   <h2 id="immichFailureReportTitle" tabindex="-1">Review GitHub issue</h2>
+   <p id="immichFailureReportDescription">Review your report before sharing it publicly. Automatic diagnostics omit unknown stage/error details, names, keys, URLs, paths and raw logs. Check your own text for personal information. Nothing is automatically downloaded, uploaded or submitted.</p>
+   <div class="inputContainer"><label for="immichIssueDescription">Observed behavior or requested enhancement</label><textarea id="immichIssueDescription" class="issueDescription" maxlength="3000" required></textarea></div>
+   <details class="issueOptions"><summary>Additional details (optional)</summary>
+   <div class="inputContainer"><label for="immichIssueType">Issue type</label><select id="immichIssueType" class="issueType"><option value="Bug">Bug</option><option value="Enhancement">Enhancement</option></select></div>
+   <div class="inputContainer"><label for="immichIssueChannel">Affected channel</label><select id="immichIssueChannel" class="issueChannel"><option value="General">General / setup</option><option value="Export">Export</option><option value="Direct">Direct</option></select></div>
+   <div class="inputContainer"><label for="immichIssueTitle">Issue title</label><input id="immichIssueTitle" class="issueTitle" type="text" maxlength="100" required /></div>
+   <div class="inputContainer"><label for="immichIssueSteps">Steps to reproduce</label><textarea id="immichIssueSteps" class="issueSteps" maxlength="1500"></textarea></div>
+   <div class="inputContainer"><label for="immichIssueExpected">Expected behavior</label><textarea id="immichIssueExpected" class="issueExpected" maxlength="1500"></textarea></div>
+   <div class="inputContainer"><label for="immichIssueEmbyVersion">Emby version (optional)</label><input id="immichIssueEmbyVersion" class="issueEmbyVersion" type="text" maxlength="40" /></div>
+   <div class="inputContainer"><label for="immichIssueImmichVersion">Immich version (optional)</label><input id="immichIssueImmichVersion" class="issueImmichVersion" type="text" maxlength="40" /></div>
+   </details>
+   <h3>Issue to open on GitHub</h3><p class="issueDraftTitle"></p>
+   <label for="immichIssuePreview">Review the issue text</label>
+   <textarea id="immichIssuePreview" class="issuePreview" readonly spellcheck="false"></textarea>
+   <label class="confirmationChoice"><input class="issueReviewed" type="checkbox" disabled /><span>I reviewed this issue and want to open it on GitHub.</span></label>
+   <div class="immichActions"><button is="emby-button" type="button" class="raised button-submit openIssue" disabled>Open GitHub issue</button><button type="button" class="raised closeFailureReport">Close</button></div>
+   <p class="issueDraftHelp" role="status" aria-live="polite"></p>
+   <a class="issueDraft" target="_blank" rel="noopener noreferrer" hidden>Open the reviewed issue link (new tab)</a>
+   <p>Keep this Emby page open, then sign in and submit on GitHub. If sign-in loses the draft, return here and reopen the reviewed link. The reviewed report is retained in this panel across pauses, not saved across a browser reload. Opening an issue draft does not submit it.</p>
+   <details class="issueDiagnostics"><summary>Optional diagnostics and full report</summary>
+   <label for="immichIssueFullPreview">Full reviewed report (select to copy manually)</label>
+   <textarea id="immichIssueFullPreview" class="issueFullPreview" readonly spellcheck="false"></textarea>
+   <label for="immichFailureDiagnostics">Sanitized JSON diagnostic pack</label>
+   <textarea id="immichFailureDiagnostics" class="diagnosticPreview" readonly spellcheck="false"></textarea>
+   <div class="immichActions"><button type="button" class="raised copyIssue">Copy full reviewed report</button><a class="downloadDiagnostics">Download sanitized JSON</a></div>
+   <p>Download only if you want to attach diagnostics manually. No raw logs are included.</p>
+   </details>
+  </dialog>
+  <dialog id="immichCleanupGuide" class="guidanceDialog" aria-labelledby="immichCleanupGuideTitle">
+   <h2 id="immichCleanupGuideTitle">Library cleanup guidance</h2><p>Reset Immich Libraries removes proven plugin-created libraries and normally preserves settings. Factory Reset clears settings as well. Each action requires confirmation and defaults to retaining local content. If you also authorize deleting managed content, successful cleanup removes the corresponding saved album selections; other settings are retained. Cleanup can be partial if it fails; check the result before retrying. Available albums and originals in Immich are never changed.</p><button type="button" class="raised closeGuidance">Close guidance</button>
+  </dialog>
+  <dialog class="conversionDialog" aria-labelledby="immichConversionTitle" aria-describedby="immichConversionDescription">
+   <h3 id="immichConversionTitle">Videos need conversion</h3>
+   <p id="immichConversionDescription">Some videos need conversion for the export. Choose whether to schedule conversion for all affected videos or skip all of them. The plugin will replace managed export copies after conversion; Immich originals remain unchanged. Converted videos retain one audio track, preferring AAC.</p>
+   <div class="immichActions"><button is="emby-button" type="button" class="raised acceptConversions">Schedule conversion for all</button><button is="emby-button" type="button" class="raised skipConversions">Skip all affected videos</button></div>
+  </dialog>
+  <dialog class="albumDeleteDialog" aria-labelledby="immichAlbumDeleteTitle">
+   <h3 id="immichAlbumDeleteTitle">Verify Delete Album</h3>
+   <p class="albumDeleteDescription"></p>
+   <p>Deletes this album's managed local export copies and Direct catalog metadata, then scans its Emby libraries. Immich originals and other albums are untouched. Modified or unmanaged content blocks deletion. If deletion fails, the album remains disabled so it cannot be automatically recreated.</p>
+   <label class="confirmationChoice"><input class="albumDeleteVerification" type="checkbox" required /><span>I authorize removing this saved album and its plugin-managed Emby content.</span></label>
+   <div class="immichActions"><button is="emby-button" type="button" class="raised confirmAlbumDelete" disabled>Delete Album</button><button is="emby-button" type="button" class="raised cancelAlbumDelete">Cancel</button></div>
+  </dialog>
+  <dialog class="resetDialog" aria-labelledby="immichResetTitle">
+   <h2 id="immichResetTitle">Verify Factory Reset</h2>
+   <p class="resetDescription">This clears plugin settings and removes proven plugin-created Immich libraries in Emby only. Unrelated libraries and Immich originals are never changed.</p>
+   <label class="confirmationChoice"><input class="dropResetContents" type="checkbox" /><span>Also delete managed local export copies and Direct catalog metadata (default: keep contents). For library reset, clear the corresponding saved album selections after successful cleanup.</span></label>
+   <p>Unmanaged files remain. Modified managed files prevent deletion. Photo and video copies may be deleted only if selected above.</p>
+   <label class="confirmationChoice"><input class="resetVerification" type="checkbox" required /><span class="resetAcknowledgment">I understand and authorize resetting plugin settings and plugin-created Emby libraries, including local contents only if selected above.</span></label>
+   <div class="immichActions"><button is="emby-button" type="button" class="raised cancelReset">Cancel</button><button is="emby-button" type="button" class="raised confirmReset" disabled>Run Factory Reset</button></div>
+  </dialog>
+ </div>
+</div>

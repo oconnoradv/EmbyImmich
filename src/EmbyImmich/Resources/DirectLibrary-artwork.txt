@@ -1,0 +1,3 @@
+﻿Direct and Export Emby library artwork
+
+The original DirectLibrary.png media tile and the DirectLibraryDelivery.png and ExportLibraryDelivery.png covers were rendered locally for EmbyImmich using System.Drawing. The delivery covers reuse the flower, one-way arrow, media tile and receiver motif from the plugin's original administrator header, with distinct Direct/Export labels. docs/images/EmbyImmichHeader.svg reuses the restored administrator header artwork and animation, including reduced-motion support, for the README image. EmbyImmichFlower.svg remains a standalone flower asset. No third-party raster artwork or font files are bundled. The project artwork is dedicated to the public domain under CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/).
