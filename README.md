@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/EmbyImmichHeader.svg" alt="One-way Immich-to-Emby delivery: multicolor flower, photo transfer and green Emby receiver" width="190" height="72" />
+  <img src="docs/images/EmbyImmichHeader.svg" alt="One-way Immich-to-Emby delivery: multicolor flower, photo transfer and green Emby receiver" width="60%" />
 </p>
 
 # EmbyImmich
