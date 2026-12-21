@@ -1,0 +1,151 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Field guidance layout tests</title>
+<iframe id="panel" src="../../src/EmbyImmich/Configuration/configPage.html" style="width:1200px;height:1000px"></iframe>
+<pre id="test-result">RUNNING</pre>
+<script>
+(async function () {
+    var panel = document.getElementById('panel');
+    function check(condition, message) { if (!condition) throw new Error(message); }
+    try {
+        await new Promise(function (resolve) {
+            if (panel.contentDocument && panel.contentDocument.querySelector('.baseSetup')) resolve();
+            else panel.addEventListener('load', resolve, { once:true });
+        });
+        var root = panel.contentDocument;
+        check(root.querySelector('.albumsSection .acknowledgedImageRisk[open] .imageRisk'),
+            'image warning starts inside Immich Albums');
+        check(root.querySelector('#immichAlbumsGuide').textContent.includes('This plugin does not protect cached images.'),
+            'album guidance retains the cached-artwork warning');
+        var styles = root.createElement('style');
+        styles.textContent = '.fieldsets { max-width:728px; } .fieldset-fields { display:flex; flex-direction:column; gap:2em; padding:1.25em 1em; }' +
+            '.inputContainer { margin-bottom:1.5em; } .inputLabel { display:inline-block; margin-bottom:.1em; font-weight:500; }' +
+            '.emby-input { width:100%; height:2.4em; font:inherit; padding:0 1ch; margin:0; box-sizing:border-box; }' +
+            '.fieldset-fields > .fieldset-field { margin-top:0 !important; margin-bottom:0 !important; }' +
+            '.fieldset-fields > .fieldset-field + .fieldset-field::before { content:""; position:absolute; left:0; right:0; top:-1em; border-top:1px solid; }' +
+            '.immichLayout form.fieldsets { display:flex; flex-direction:column; gap:1.8em; }';
+        root.head.appendChild(styles);
+        var lockRow = root.querySelector('.statusLockRow').getBoundingClientRect();
+        var panels = root.querySelector('.immichPanels').getBoundingClientRect();
+        var gap = parseFloat(root.defaultView.getComputedStyle(root.querySelector('.fieldsets')).rowGap);
+        check(Math.abs(panels.top - lockRow.bottom - gap) < 1,
+            'only the standard form gap separates settings lock and Base Setup');
+        root.querySelectorAll('input[is="emby-input"]').forEach(function (input, index) {
+            input.id = input.id || 'testEmbyInput' + index;
+            var label = root.createElement('label');
+            label.className = 'inputLabel';
+            label.htmlFor = input.id;
+            label.textContent = input.getAttribute('label');
+            input.before(label);
+            input.classList.add('emby-input');
+        });
+        root.querySelector('.baseSetup').open = true;
+        root.querySelector('.advancedSettings').open = true;
+        root.querySelector('.refreshSection').open = true;
+        var notes = Array.from(root.querySelectorAll('.fieldNote'));
+        check(notes.length === 6, 'all field guidance controls are present');
+        for (var theme of ['light', 'dark']) {
+            root.documentElement.style.colorScheme = theme;
+            for (var width of [1200, 320]) {
+                panel.style.width = width + 'px';
+                for (var scale of ['100%', '200%']) {
+                    root.documentElement.style.fontSize = scale;
+                    notes.forEach(function (note) {
+                        var row = note.closest('.fieldHelpRow');
+                        var field = row && row.querySelector('.fieldHelpField');
+                        var summary = note.querySelector('summary');
+                        var rowBounds = row && row.getBoundingClientRect();
+                        var fieldBounds = field && field.getBoundingClientRect();
+                        var summaryBounds = summary.getBoundingClientRect();
+                        check(field.tagName === 'LABEL' && field.parentElement === row && note.parentElement === row,
+                            'the actual label and help must be direct siblings in one field container');
+                        var input = row.querySelector('input, select');
+                        check(input && (field.htmlFor === input.id || field.contains(input)),
+                            'the displayed label must name its control');
+                        check(row && field && summary.getAttribute('aria-label') &&
+                            Math.abs(summaryBounds.top - fieldBounds.top) <= 2 && summaryBounds.top < fieldBounds.bottom &&
+                            summaryBounds.left >= fieldBounds.right - 1 && summaryBounds.right <= rowBounds.right + 1,
+                            'guidance must share the control row at ' + theme + '/' + width + '/' + scale);
+                        check(field.scrollWidth <= field.clientWidth + 1,
+                            'field must fit beside its guidance: ' + summary.getAttribute('aria-label') + ' at ' + theme + '/' + width + '/' + scale);
+                        if (!field.contains(input)) {
+                            check(input.getBoundingClientRect().top >= fieldBounds.bottom - 1 &&
+                                input.scrollWidth <= input.clientWidth + 1,
+                                'the input stays below its shared label/help line and fits the field');
+                        }
+                        summary.focus();
+                        check(root.activeElement === summary, 'guidance must be keyboard focusable');
+                        summary.click();
+                        check(note.open, 'guidance must open without hover');
+                        var body = note.querySelector('.fieldNoteBody').getBoundingClientRect();
+                        check(body.left >= -1 && body.right <= root.documentElement.clientWidth + 1,
+                            'guidance must fit the viewport at ' + theme + '/' + width + '/' + scale);
+                        summary.click();
+                        check(!note.open, 'guidance must close');
+                    });
+                }
+            }
+        }
+        var sections = Array.from(root.querySelectorAll('.immichPanel'));
+        sections.forEach(function (section) { section.open = false; });
+        for (var width of [1200, 320]) {
+            panel.style.width = width + 'px';
+            for (var scale of ['100%', '200%']) {
+                root.documentElement.style.fontSize = scale;
+                var expectedGap = parseFloat(panel.contentWindow.getComputedStyle(sections[0]).fontSize) * .7;
+                for (var index = 1; index < sections.length; index++) {
+                    var gap = sections[index].getBoundingClientRect().top - sections[index - 1].getBoundingClientRect().bottom;
+                    check(Math.abs(gap - expectedGap) < 1, 'section spacing stays compact at ' + width + '/' + scale);
+                }
+            }
+        }
+        root.querySelector('.baseSetup').open = true;
+        root.querySelector('.refreshSection').open = true;
+        check(!root.querySelector('.personalSection'), 'personal accounts section remains unavailable');
+        var refreshGuide = root.querySelector('#immichRefreshGuide');
+        check(refreshGuide.textContent.includes('M2TS') && refreshGuide.textContent.includes('H.264') &&
+            refreshGuide.textContent.includes('Additional audio tracks, subtitles and metadata are not retained'),
+            'refresh guidance describes supported inputs and conversion limitations');
+        panel.style.width = '1200px'; panel.style.height = '1000px';
+        root.documentElement.style.fontSize = '100%';
+        check(root.querySelector('.immichChecklist').getBoundingClientRect().width > 250,
+            'desktop checklist is wider than the old 250px column');
+        var step = root.querySelector('.checkSaved');
+        step.dataset.level = 'warning';
+        var pendingStyle = panel.contentWindow.getComputedStyle(step);
+        var pendingColor = pendingStyle.borderLeftColor, pendingBackground = pendingStyle.backgroundColor;
+        step.dataset.level = 'success';
+        var completeStyle = panel.contentWindow.getComputedStyle(step);
+        check(completeStyle.borderLeftColor !== pendingColor && completeStyle.backgroundColor !== pendingBackground,
+            'completed and remaining steps have distinct visual treatments');
+        for (var size of [{ width:320, height:420, scale:'200%' }, { width:900, height:600, scale:'100%' }]) {
+            panel.style.width = size.width + 'px'; panel.style.height = size.height + 'px';
+            root.documentElement.style.fontSize = size.scale;
+            refreshGuide.showModal();
+            var bounds = refreshGuide.getBoundingClientRect();
+            check(bounds.left >= -1 && bounds.right <= size.width + 1 &&
+                bounds.top >= -1 && bounds.bottom <= size.height + 1,
+                'guidance dialog fits the viewport at ' + size.width + '/' + size.scale);
+            check(panel.contentWindow.getComputedStyle(refreshGuide).overflowY === 'auto' &&
+                refreshGuide.scrollHeight > refreshGuide.clientHeight, 'long guidance is scrollable');
+            refreshGuide.scrollTop = refreshGuide.scrollHeight;
+            var close = refreshGuide.querySelector('.closeGuidance');
+            close.focus();
+            check(root.activeElement === close, 'close control is keyboard reachable after scrolling');
+            refreshGuide.close();
+        }
+        panel.style.width = '320px'; panel.style.height = '420px';
+        root.documentElement.style.fontSize = '200%';
+        var scheduleHelp = root.querySelector('.refreshSection .fieldNote');
+        scheduleHelp.scrollIntoView({ block:'end' });
+        scheduleHelp.open = true;
+        var helpBounds = scheduleHelp.querySelector('.fieldNoteBody').getBoundingClientRect();
+        check(helpBounds.top >= -1 && helpBounds.bottom <= 421,
+            'field guidance remains within the viewport near the bottom of a small screen');
+        scheduleHelp.open = false;
+        document.getElementById('test-result').textContent = 'PASS';
+    } catch (error) {
+        document.getElementById('test-result').textContent = 'FAIL: ' + error.message;
+    }
+})();
+</script>

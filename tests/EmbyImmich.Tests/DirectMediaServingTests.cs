@@ -20,9 +20,11 @@ namespace EmbyImmich.Tests
     public sealed class DirectMediaServingTests
     {
         [Theory]
-        [InlineData("GET")]
-        [InlineData("HEAD")]
-        public async Task HandoffPreservesHeadAndOriginalRangesAndRechecksMembership(string verb)
+        [InlineData("GET", ".mp4", "video/mp4")]
+        [InlineData("HEAD", ".mp4", "video/mp4")]
+        [InlineData("GET", ".AVI", "video/x-msvideo")]
+        [InlineData("HEAD", ".avi", "video/x-msvideo")]
+        public async Task HandoffPreservesHeadAndOriginalRangesAndRechecksMembership(string verb, string extension, string contentType)
         {
             var album = Guid.NewGuid();
             var asset = Guid.NewGuid();
@@ -33,10 +35,13 @@ namespace EmbyImmich.Tests
                 DirectAlbumIds = album.ToString("D"), EnableNativeDirect = true
             };
             var policy = new UserPolicy { IsAdministrator = true, EnableMediaPlayback = true };
-            var users = Stub<IUserManager>.Create((method, _) =>
-                method.Name == "GetUserById" ? new User() :
-                method.Name == "GetUserPolicy" ? policy :
-                method.Name == "GetUserList" ? Array.Empty<User>() : throw new InvalidOperationException(method.Name));
+            var administrator = new User { InternalId = 42 };
+            var viewer = new User { InternalId = 43 };
+            var viewerPolicy = new UserPolicy { EnableAllFolders = true, EnableMediaPlayback = true };
+            var users = Stub<IUserManager>.Create((method, arguments) =>
+                method.Name == "GetUserById" ? administrator :
+                method.Name == "GetUserPolicy" ? (ReferenceEquals(arguments[0], viewer) ? viewerPolicy : policy) :
+                method.Name == "GetUserList" ? new[] { administrator, viewer } : throw new InvalidOperationException(method.Name));
             var library = Stub<ILibraryManager>.Create((method, _) =>
                 method.Name == "GetVirtualFolders" ? new List<VirtualFolderInfo>
                 {
@@ -64,7 +69,7 @@ namespace EmbyImmich.Tests
                         return Json("[{\"id\":\"" + album + "\",\"albumName\":\"Holiday\",\"assetCount\":" + (selected ? 1 : 0) + "}]");
                     if (message.RequestUri.AbsolutePath == "/api/albums/" + album)
                         return Json("{\"id\":\"" + album + "\",\"assetCount\":" + (selected ? 1 : 0) + ",\"assets\":[" +
-                            (selected ? "{\"id\":\"" + asset + "\",\"type\":\"VIDEO\",\"originalFileName\":\"clip.mp4\"}" : "") + "]}");
+                            (selected ? "{\"id\":\"" + asset + "\",\"type\":\"VIDEO\",\"originalFileName\":\"clip" + extension + "\"}" : "") + "]}");
                     originals++;
                     var offset = originals == 1 ? 0 : 2;
                     var count = originals == 1 ? 1 : 3;
@@ -80,10 +85,11 @@ namespace EmbyImmich.Tests
                 }))) { Request = request };
             var media = new GetDirectMedia
             {
-                AlbumId = album, AssetId = asset, FileName = asset + ".mp4",
+                AlbumId = album, AssetId = asset, FileName = asset + extension.ToLowerInvariant(),
                 Reference = DirectMediaReferences.Issue(settings, 42, album, asset)
             };
             var options = Assert.IsType<StaticResultOptions>(await service.Get(media));
+            Assert.Equal(contentType, options.ContentType);
             Assert.Equal(verb == "HEAD", options.IsHeadRequest);
             Assert.True(options.SupportsRangeRequests);
             Assert.Equal(10, options.ContentLength);

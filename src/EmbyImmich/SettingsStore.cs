@@ -17,9 +17,13 @@ namespace EmbyImmich
         {
             lock (gate)
             {
-                if (!File.Exists(path)) return new ImmichConfiguration();
-                return JsonSerializer.Deserialize<ImmichConfiguration>(File.ReadAllText(path, Encoding.UTF8))
-                    ?? throw new InvalidDataException("The EmbyImmich settings file is invalid.");
+                try
+                {
+                    return JsonSerializer.Deserialize<ImmichConfiguration>(File.ReadAllText(path, Encoding.UTF8))
+                        ?? throw new InvalidDataException("The EmbyImmich settings file is invalid.");
+                }
+                catch (FileNotFoundException) { return new ImmichConfiguration(); }
+                catch (DirectoryNotFoundException) { return new ImmichConfiguration(); }
             }
         }
 
@@ -29,6 +33,7 @@ namespace EmbyImmich
             lock (gate)
             {
                 var existing = Read();
+                settings.ImageRiskAcknowledgementVersion = existing.ImageRiskAcknowledgementVersion;
                 if (string.IsNullOrEmpty(settings.ApiKey))
                 {
                     if (!string.Equals(settings.ServerUrl, existing.ServerUrl, StringComparison.OrdinalIgnoreCase))
@@ -59,7 +64,7 @@ namespace EmbyImmich
                         throw new ArgumentException("An album cannot be both disabled and enabled. Select a delivery mode to enable it again.");
                 }
                 if (settings.EnableNativeDirect && !string.IsNullOrWhiteSpace(settings.EmbyPublicUrl))
-                    NativeMediaTickets.ValidateBaseUrl(settings.EmbyPublicUrl);
+                    EmbyLoopbackUrl.Validate(settings.EmbyPublicUrl);
                 ExportSchedule.Validate(settings);
                 if (ExportSchedule.Same(existing, settings))
                 {
@@ -93,7 +98,27 @@ namespace EmbyImmich
             string.Equals(first.ServerUrl, second.ServerUrl, StringComparison.OrdinalIgnoreCase) &&
             first.ApiKey == second.ApiKey && first.AllowInsecureHttp == second.AllowInsecureHttp;
 
-        internal void Reset() { lock (gate) Write(new ImmichConfiguration()); }
+        internal void Reset() { lock (gate) Plugin.DeleteSettingsFile(path); }
+
+        internal void AcknowledgeImageRisk()
+        {
+            lock (gate)
+            {
+                var settings = Read();
+                settings.ImageRiskAcknowledgementVersion = ImageRisk.CurrentVersion;
+                Write(settings);
+            }
+        }
+
+        internal void ResetLibraries()
+        {
+            lock (gate)
+            {
+                var settings = Read();
+                SetupService.ClearLibrarySelections(settings);
+                Write(settings);
+            }
+        }
 
         internal void UpdateSchedule(ImmichConfiguration expected, DateTimeOffset? next, string message)
         {

@@ -17,6 +17,10 @@ namespace EmbyImmich
         }
 
         internal int Skipped { get; private set; }
+        internal bool SkippedByAdministrator => !scheduled && approved == false;
+
+        internal bool CanVerifyCatalog(int conflicts) =>
+            conflicts == 0 && (Skipped == 0 || SkippedByAdministrator);
 
         internal async Task<ManagedExport.VideoImportDecision> DecideAsync(bool requiresConversion, CancellationToken token)
         {

@@ -67,6 +67,8 @@ namespace EmbyImmich
 
         internal void Reset() { lock (sync) Write(new Dictionary<string, CheckpointRun>()); }
 
+        internal void Clear() { lock (sync) Plugin.DeleteSettingsFile(path); }
+
         internal static string Inventory(ImmichAlbum album, IReadOnlyCollection<ImmichAsset> assets) => Hash(JsonSerializer.Serialize(new
         {
             album.Id, album.Name, Assets = assets.OrderBy(asset => asset.Id).Select(asset =>

@@ -13,8 +13,10 @@ namespace EmbyImmich.Tests
 {
     public sealed class DirectMediaSourceTests
     {
-        [Fact]
-        public async Task VideoSourceUsesOnlyTheRestrictedLoopbackHandoffAndRevokesStaleSettings()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task PublishedVideoSourceAllowsNormalLibraryPoliciesAndRevokesStaleSettings(bool allLibraries)
         {
             var album = Guid.NewGuid();
             var asset = Guid.NewGuid();
@@ -27,10 +29,13 @@ namespace EmbyImmich.Tests
             };
             var user = new User { InternalId = 42 };
             var policy = new UserPolicy { IsAdministrator = true, EnableMediaPlayback = true };
-            var users = Stub<IUserManager>.Create((method, _) =>
+            var viewer = new User { InternalId = 43 };
+            var viewerPolicy = new UserPolicy { EnableAllFolders = allLibraries,
+                EnabledFolders = new[] { "10" }, EnableMediaPlayback = true };
+            var users = Stub<IUserManager>.Create((method, arguments) =>
                 method.Name == "GetUserById" ? user :
-                method.Name == "GetUserPolicy" ? policy :
-                method.Name == "GetUserList" ? new[] { user } : throw new InvalidOperationException(method.Name));
+                method.Name == "GetUserPolicy" ? (ReferenceEquals(arguments[0], viewer) ? viewerPolicy : policy) :
+                method.Name == "GetUserList" ? new[] { user, viewer } : throw new InvalidOperationException(method.Name));
             var library = Stub<ILibraryManager>.Create((method, _) =>
                 method.Name == "GetItemById" ? folder :
                 method.Name == "GetVirtualFolders" ? new List<VirtualFolderInfo>
@@ -45,6 +50,8 @@ namespace EmbyImmich.Tests
             };
             var provider = new DirectMediaSourceProvider(library, users, root, () => settings);
             Assert.Empty(await provider.GetMediaSources(video, CancellationToken.None));
+            Assert.Equal(allLibraries, viewerPolicy.EnableAllFolders);
+            Assert.Equal("10", Assert.Single(viewerPolicy.EnabledFolders));
             Assert.DoesNotContain("secret", video.Path);
             settings.ApiKey = "rotated";
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => provider.GetMediaSources(video, CancellationToken.None));

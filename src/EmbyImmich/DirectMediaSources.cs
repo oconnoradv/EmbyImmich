@@ -79,7 +79,7 @@ namespace EmbyImmich
         {
             var owner = DirectMediaReferences.Validate(current, Album, Asset, reference);
             DirectCatalog.RequireAdministrator(users, owner);
-            DirectCatalog.RequireRestrictedLibrary(users, library, current.DirectLibraryName, albumsRoot);
+            DirectCatalog.RequirePublishedLibrary(library, current.DirectLibraryName, albumsRoot, current.OutputRoot);
             return owner;
         }
     }

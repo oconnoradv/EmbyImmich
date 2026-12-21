@@ -32,6 +32,30 @@ namespace EmbyImmich.Tests
         };
 
         [Fact]
+        public void UnsupportedFormatReportsTypeAndExtensionWithoutFilename()
+        {
+            var error = Assert.Throws<InvalidDataException>(() => DirectMediaService.ContentType(
+                new ImmichAsset { Type = "VIDEO", OriginalFileName = "private-family-video.unknown" }));
+            Assert.Contains("VIDEO .unknown", error.Message);
+            Assert.DoesNotContain("private-family-video", error.Message);
+            var unknown = Assert.Throws<InvalidDataException>(() => DirectMediaService.ContentType(
+                new ImmichAsset { Type = "unexpected-private-type", OriginalFileName = "private.invalid-extension" }));
+            Assert.Contains("unknown type (unknown extension)", unknown.Message);
+            Assert.DoesNotContain("private", unknown.Message);
+        }
+
+        [Theory]
+        [InlineData("clip.avi")]
+        [InlineData("clip.AVI")]
+        public void AviVideoUsesItsOriginalMediaTypeAndCannotMasqueradeAsAPhoto(string filename)
+        {
+            Assert.Equal("video/x-msvideo", DirectMediaService.ContentType(
+                new ImmichAsset { Type = "VIDEO", OriginalFileName = filename }));
+            Assert.Throws<InvalidDataException>(() => DirectMediaService.ContentType(
+                new ImmichAsset { Type = "IMAGE", OriginalFileName = filename }));
+        }
+
+        [Fact]
         public void ReferenceIsStableAcrossRestartAndHasNoProcessExpiry()
         {
             var settings = Settings();
@@ -86,9 +110,19 @@ namespace EmbyImmich.Tests
         [Fact]
         public void NativeImporterIsRetiredWhileAdministratorValidationRemainsAvailable()
         {
-            Assert.False(typeof(MediaBrowser.Controller.Channels.IChannel).IsAssignableFrom(typeof(ImmichChannel)));
-            Assert.NotNull(typeof(ImmichChannel).GetMethod("RequireAdministrator",
+            Assert.Null(typeof(Plugin).Assembly.GetType("EmbyImmich.ImmichChannel"));
+            Assert.NotNull(typeof(DirectCatalog).GetMethod("RequireAdministrator",
                 BindingFlags.Static | BindingFlags.NonPublic));
+        }
+
+        [Theory]
+        [InlineData("https://example.com")]
+        [InlineData("http://127.0.0.1:8096/?token=secret")]
+        [InlineData("http://user:pass@127.0.0.1:8096")]
+        [InlineData("file:///C:/test")]
+        public void LoopbackOverrideRejectsNonlocalOrAmbiguousUrls(string url)
+        {
+            Assert.Throws<ArgumentException>(() => EmbyLoopbackUrl.Validate(url));
         }
 
         [Fact]
@@ -106,26 +140,20 @@ namespace EmbyImmich.Tests
             Assert.NotEqual(handoff, photo.Path);
         }
 
-        [Fact]
-        public void CurrentLibraryPolicyMustKeepDirectHiddenFromNonAdministrators()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void PublishedDirectLibraryMustRemainRegistered(bool registered)
         {
-            var policy = new UserPolicy { EnableAllFolders = false, EnabledFolders = new[] { "direct-item" } };
-            var users = Stub<MediaBrowser.Controller.Library.IUserManager>.Create((method, arguments) =>
-                method.Name == "GetUserList" ? new[] { new User() } :
-                method.Name == "GetUserPolicy" ? policy :
-                throw new InvalidOperationException(method.Name));
             var library = Stub<MediaBrowser.Controller.Library.ILibraryManager>.Create((method, arguments) =>
                 method.Name == "GetVirtualFolders" ? new List<VirtualFolderInfo>
                 {
-                    new VirtualFolderInfo { Name = DirectCatalog.LibraryName, ItemId = "direct-item" }
+                    new VirtualFolderInfo { Name = registered ? DirectCatalog.LibraryName : "Other library", ItemId = "direct-item" }
                 } :
                 throw new InvalidOperationException(method.Name));
 
-            Assert.Throws<UnauthorizedAccessException>(() => DirectCatalog.RequireRestrictedLibrary(users, library));
-            policy.EnabledFolders = Array.Empty<string>();
-            DirectCatalog.RequireRestrictedLibrary(users, library);
-            policy.EnableAllFolders = true;
-            Assert.Throws<UnauthorizedAccessException>(() => DirectCatalog.RequireRestrictedLibrary(users, library));
+            if (registered) DirectCatalog.RequirePublishedLibrary(library);
+            else Assert.Throws<InvalidOperationException>(() => DirectCatalog.RequirePublishedLibrary(library));
         }
 
         [Fact]
@@ -139,6 +167,9 @@ namespace EmbyImmich.Tests
                 throw new InvalidOperationException(method.Name));
 
             DirectCatalog.RequireAdministrator(users, 42);
+            policy.IsAdministrator = false;
+            Assert.Throws<UnauthorizedAccessException>(() => DirectCatalog.RequireAdministrator(users, 42));
+            policy.IsAdministrator = true;
             policy.IsDisabled = true;
             Assert.Throws<UnauthorizedAccessException>(() => DirectCatalog.RequireAdministrator(users, 42));
         }

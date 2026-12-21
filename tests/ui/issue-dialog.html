@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Issue dialog layout tests</title>
+<iframe id="panel" src="../../src/EmbyImmich/Configuration/configPage.html" style="width:1200px;height:900px"></iframe>
+<pre id="test-result">RUNNING</pre>
+<script>
+(async function () {
+    var panel = document.getElementById('panel');
+    function check(condition, message) { if (!condition) throw new Error(message); }
+    try {
+        await new Promise(function (resolve) {
+            if (panel.contentDocument && panel.contentDocument.querySelector('.failureReportDialog')) resolve();
+            else panel.addEventListener('load', resolve, { once:true });
+        });
+        var root = panel.contentDocument, dialog = root.querySelector('.failureReportDialog');
+        var content = dialog.querySelector('.reportContent'), actions = dialog.querySelector('.reportActions');
+        dialog.querySelector('.issueOptions').open = true;
+        dialog.querySelector('.issueDiagnostics').open = true;
+        dialog.showModal();
+        for (var theme of ['light', 'dark']) {
+            root.documentElement.style.colorScheme = theme;
+            for (var viewport of [{ width:1200, height:900, scale:'100%' },
+                { width:360, height:240, scale:'100%' }, { width:320, height:240, scale:'200%' }]) {
+                panel.style.width = viewport.width + 'px'; panel.style.height = viewport.height + 'px';
+                root.documentElement.style.fontSize = viewport.scale;
+                var bounds = dialog.getBoundingClientRect(), footer = actions.getBoundingClientRect();
+                check(bounds.top >= 0 && bounds.bottom <= viewport.height && bounds.left >= 0 &&
+                    bounds.right <= viewport.width, 'dialog fits viewport at ' + theme + '/' + viewport.width + '/' + viewport.scale);
+                check(footer.top >= bounds.top && footer.bottom <= bounds.bottom,
+                    'actions stay visible at ' + theme + '/' + viewport.width + '/' + viewport.scale);
+                check(content.scrollHeight > content.clientHeight &&
+                    root.defaultView.getComputedStyle(content).overflowY === 'auto', 'report content scrolls');
+                content.scrollTop = content.scrollHeight;
+                check(Math.abs(content.scrollHeight - content.clientHeight - content.scrollTop) <= 1,
+                    'the complete report can be reached');
+                var lastContent = dialog.querySelector('.issueDiagnostics p').getBoundingClientRect();
+                var contentBounds = content.getBoundingClientRect();
+                check(lastContent.bottom <= contentBounds.bottom + 1, 'last diagnostic is visible after scrolling');
+                dialog.querySelector('.closeFailureReport').focus();
+                check(root.activeElement === dialog.querySelector('.closeFailureReport'), 'close button is keyboard focusable');
+                content.scrollTop = 0;
+            }
+        }
+        dialog.close();
+        document.getElementById('test-result').textContent = 'PASS';
+    } catch (error) {
+        document.getElementById('test-result').textContent = 'FAIL: ' + error.message;
+    }
+})();
+</script>

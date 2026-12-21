@@ -53,7 +53,7 @@ namespace EmbyImmich
                 settings.EnableNativeDirect = !string.IsNullOrWhiteSpace(settings.DirectAlbumIds);
                 if (string.IsNullOrWhiteSpace(settings.AlbumIds)) settings.ExportRefreshInterval = "Disabled";
                 Plugin.Instance.SaveSettings(settings);
-                await new CreatedLibraries(configuration.ApplicationPaths).DeleteAlbumAsync(library, id, settings,
+                var missing = await new CreatedLibraries(configuration.ApplicationPaths).DeleteAlbumAsync(library, id, settings,
                     Path.Combine(DirectCatalog.GetRoot(configuration.ApplicationPaths), "albums"), async (path, token) =>
                     {
                         var physical = await AlbumIndex.ScanAsync(library, fileSystem, path, token).ConfigureAwait(false);
@@ -67,7 +67,8 @@ namespace EmbyImmich
                 settings.DisabledAlbumIds = Without(settings.DisabledAlbumIds, id);
                 Plugin.Instance.SaveSettings(settings);
                 var response = ImmichService.ToResponse(Plugin.Instance.ReadSettings());
-                response.ResetMessage = "Album deleted from the saved list and plugin-managed Emby content. Immich originals were not changed.";
+                response.ResetMessage = "Album removed from the saved list; available plugin-managed content was cleaned. Immich originals were not changed." +
+                    (missing == 0 ? "" : " " + CreatedLibraries.MissingContentsMessage(missing));
                 return response;
             }
             finally { ImmichService.ExportGate.Release(); }

@@ -75,6 +75,7 @@ namespace EmbyImmich.Tests
         public void DueScheduleDefersWithoutLosingItsRunAndOnlyStartsOneCatchUp()
         {
             var config = Config();
+            config.ImageRiskAcknowledgementVersion = ImageRisk.CurrentVersion;
             var now = DateTimeOffset.UtcNow;
             config.ExportScheduleNextAt = now.AddDays(-7);
             var starts = 0;
@@ -89,6 +90,30 @@ namespace EmbyImmich.Tests
                 update(ExportSchedule.Next(config, now, TimeZoneInfo.Utc), "accepted");
             }, update));
             Assert.False(ExportSchedule.RunDue(config, now, false, () => starts++, update));
+            Assert.Equal(1, starts);
+        }
+
+        [Fact]
+        public void DueScheduleWaitsForRiskAcknowledgementAndResumesWithoutLosingItsRun()
+        {
+            var config = Config();
+            var now = DateTimeOffset.UtcNow;
+            config.ExportScheduleNextAt = now.AddDays(-1);
+            var starts = 0;
+            var updates = 0;
+            Action<DateTimeOffset?, string> update = (next, message) =>
+            {
+                updates++;
+                config.ExportScheduleNextAt = next;
+                config.ExportScheduleMessage = message;
+            };
+            Assert.False(ExportSchedule.RunDue(config, now, false, () => starts++, update));
+            Assert.Contains("acknowledge", config.ExportScheduleMessage);
+            Assert.False(ExportSchedule.RunDue(config, now, false, () => starts++, update));
+            Assert.Equal(1, updates);
+            Assert.Equal(now.AddDays(-1), config.ExportScheduleNextAt);
+            config.ImageRiskAcknowledgementVersion = ImageRisk.CurrentVersion;
+            Assert.True(ExportSchedule.RunDue(config, now, false, () => starts++, update));
             Assert.Equal(1, starts);
         }
 

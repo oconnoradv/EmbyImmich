@@ -23,17 +23,27 @@ namespace EmbyImmich.Tests
             {
                 var accepted = jobs.StartBoth(() => "", async (progress, token) =>
                 {
-                    progress(new ExportProgress { Stage = "Export libraries verified", Total = 2,
-                        Counts = new ManagedResult { Added = 2 }, CompletedAlbums = 1, QueuedConversions = 2,
-                        MediaVerification = "Export thumbnails" });
+                    progress(new ExportProgress
+                    {
+                        Stage = "Export libraries verified",
+                        Total = 2,
+                        Counts = new ManagedResult { Added = 2 },
+                        CompletedAlbums = 1,
+                        QueuedConversions = 2,
+                        MediaVerification = "Export thumbnails"
+                    });
                     exporting.SetResult(true);
                     await exported.Task;
                 }, async (progress, token) =>
                 {
                     direct.SetResult(true);
                     await finished.Task;
-                    progress(new ExportProgress { Total = 1, Counts = new ManagedResult { Unchanged = 1 },
-                        MediaVerification = "Direct media" });
+                    progress(new ExportProgress
+                    {
+                        Total = 1,
+                        Counts = new ManagedResult { Unchanged = 1 },
+                        MediaVerification = "Direct media"
+                    });
                 });
                 await exporting.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.True(jobs.Read().IsCombined);
@@ -206,6 +216,8 @@ namespace EmbyImmich.Tests
                 await jobs.Work.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Equal(approved ? "Completed" : "Partial", jobs.Read().ExportStatus.State);
                 Assert.Equal(approved ? 0 : 2, jobs.Read().ExportStatus.PendingConversions);
+                Assert.Equal(!approved, jobs.Read().ExportStatus.SkippedConversionsByAdmin);
+                Assert.False(jobs.Read().DirectStatus.SkippedConversionsByAdmin);
                 Assert.Equal("Completed", jobs.Read().DirectStatus.State);
                 Assert.Equal(0, jobs.Read().DirectStatus.PendingConversions);
                 Assert.Null(jobs.Read().ConversionReviewId);
@@ -249,8 +261,28 @@ namespace EmbyImmich.Tests
                 await jobs.Work.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Equal(approved, decision);
                 Assert.Equal(approved ? "Completed" : "Partial", jobs.Read().State);
+                Assert.Equal(!approved, jobs.Read().SkippedConversionsByAdmin);
+                if (!approved) Assert.Equal("Videos skipped at administrator request", jobs.Read().Stage);
                 Assert.Null(jobs.Read().ConversionReviewId);
                 Assert.Throws<InvalidOperationException>(() => jobs.DecideConversions(review.ConversionReviewId, approved));
+            }
+        }
+
+        [Fact]
+        public async Task ScheduledSkippedConversionsAreNotMarkedAsAnAdministratorDecision()
+        {
+            using (var gate = new SemaphoreSlim(1, 1))
+            using (var jobs = new RefreshJobs(gate, _ => Assert.Fail("Unexpected failure")))
+            {
+                jobs.Start("Export", () => "", (progress, _) =>
+                {
+                    progress(new ExportProgress { PendingConversions = 2 });
+                    return Task.CompletedTask;
+                }, "Scheduled");
+                await jobs.Work.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal("Partial", jobs.Read().State);
+                Assert.False(jobs.Read().SkippedConversionsByAdmin);
+                Assert.Contains("remain for review", jobs.Read().Stage);
             }
         }
 
@@ -361,8 +393,13 @@ namespace EmbyImmich.Tests
             {
                 var accepted = jobs.Start("Export", () => "", async (progress, token) =>
                 {
-                    progress(new ExportProgress { Stage = "Downloading", Album = "Holiday", Total = 2,
-                        Counts = new ManagedResult { Added = 1 } });
+                    progress(new ExportProgress
+                    {
+                        Stage = "Downloading",
+                        Album = "Holiday",
+                        Total = 2,
+                        Counts = new ManagedResult { Added = 1 }
+                    });
                     entered.SetResult(true);
                     await finish.Task;
                     token.ThrowIfCancellationRequested();
@@ -467,6 +504,24 @@ namespace EmbyImmich.Tests
                 Assert.Equal("Running", saved[0].State);
                 Assert.Equal("Completed", saved[1].State);
                 Assert.Null(saved[0].ExportStatus);
+            }
+        }
+
+        [Fact]
+        public async Task ResetReleasesCompletedWorkAndClearsAllModeHistory()
+        {
+            using (var gate = new SemaphoreSlim(1, 1))
+            using (var jobs = new RefreshJobs(gate, _ => { }))
+            {
+                jobs.Start("Export", () => "", (_, __) => Task.CompletedTask);
+                var work = jobs.Work;
+                await work.WaitAsync(TimeSpan.FromSeconds(5));
+                jobs.ResetHistory();
+                Assert.NotSame(work, jobs.Work);
+                Assert.True(jobs.Work.IsCompletedSuccessfully);
+                Assert.Equal("Idle", jobs.Read().State);
+                Assert.Null(jobs.Read().ExportStatus);
+                Assert.Null(jobs.Read().DirectStatus);
             }
         }
 

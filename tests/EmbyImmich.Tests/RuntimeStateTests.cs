@@ -193,6 +193,70 @@ namespace EmbyImmich.Tests
             finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
         }
 
+        [Fact]
+        public void AdministratorSkippedConversionIsReadyOnlyAfterVerifiedExport()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "immich-runtime-skip-" + Guid.NewGuid().ToString("N"));
+            var path = Path.Combine(directory, "state.json");
+            try
+            {
+                var config = Settings();
+                config.DirectAlbumIds = "";
+                var store = new RuntimeStateStore(path);
+                store.RecordConnection(config);
+                store.RecordPermissions(config);
+                var partial = new RefreshStatus
+                {
+                    Operation = "Export", Origin = "Manual", State = "Partial", PendingConversions = 1,
+                    SkippedConversionsByAdmin = true, Stage = "Videos skipped at administrator request"
+                };
+                store.RecordRefresh(config, partial);
+                Assert.True(store.ReadSetup(config, true, false).Complete);
+                Assert.False(store.ReadSetup(config, false, false).Complete);
+                Assert.True(new RuntimeStateStore(path).ReadSetup(config, true, false).Complete);
+
+                partial.Conflicts = 1;
+                store.RecordRefresh(config, partial);
+                Assert.False(store.ReadSetup(config, true, false).Complete);
+                partial.Conflicts = 0;
+                partial.Origin = "Scheduled";
+                store.RecordRefresh(config, partial);
+                Assert.False(store.ReadSetup(config, true, false).Complete);
+                partial.Origin = "Manual";
+                partial.Stage = "Import incomplete; videos needing conversion remain for review";
+                store.RecordRefresh(config, partial);
+                Assert.False(store.ReadSetup(config, true, false).Complete);
+                partial.Stage = "Videos skipped at administrator request";
+                partial.State = "Failed";
+                store.RecordRefresh(config, partial);
+                Assert.False(store.ReadSetup(config, true, false).Complete);
+            }
+            finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+        }
+
+        [Fact]
+        public void AdministratorSkippedConversionCanCompleteManualResetRecovery()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "immich-runtime-skip-reset-" + Guid.NewGuid().ToString("N"));
+            var path = Path.Combine(directory, "state.json");
+            try
+            {
+                var config = Settings();
+                config.DirectAlbumIds = "";
+                var store = new RuntimeStateStore(path);
+                store.ResetLibraries(config);
+                store.RecordRefresh(config, new RefreshStatus { Operation = "Export", State = "Running", Origin = "Manual" });
+                store.RecordCatalog(config, false);
+                store.RecordRefresh(config, new RefreshStatus
+                {
+                    Operation = "Export", Origin = "Manual", State = "Partial", PendingConversions = 1,
+                    SkippedConversionsByAdmin = true, Stage = "Videos skipped at administrator request"
+                });
+                Assert.False(store.IsSchedulePaused(config));
+                Assert.True(store.ReadSetup(config, true, false).ExportLibraryReady);
+            }
+            finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+        }
         private static ImmichConfiguration Settings() => new ImmichConfiguration
         {
             ServerUrl = "https://immich.example", ApiKey = "private-source-key",

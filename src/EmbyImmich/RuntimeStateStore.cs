@@ -17,6 +17,7 @@ namespace EmbyImmich
         public bool Complete { get; set; }
         public string DirectLibraryId { get; set; }
         public string ExportLibraryId { get; set; }
+        public string[] LegacyLibraryNames { get; set; } = Array.Empty<string>();
         public bool LibrariesResetPending { get; set; }
         public bool ExportRefreshCancelled { get; set; }
         public string Message { get; set; }
@@ -80,7 +81,8 @@ namespace EmbyImmich
                     ExportRefreshCancelled = state.ExportRefreshCancelled,
                     RequiresExport = !string.IsNullOrWhiteSpace(settings.AlbumIds),
                     RequiresDirect = !string.IsNullOrWhiteSpace(settings.DirectAlbumIds),
-                    ExportLibraryReady = state.ExportCatalogVerified && Clean(state.ExportStatus) && exportExists,
+                    ExportLibraryReady = (state.ExportCatalogVerified || AcceptedManualSkip(state.ExportStatus)) &&
+                        CleanExport(state.ExportStatus) && exportExists,
                     DirectCatalogReady = state.DirectCatalogVerified && state.DirectMediaVerificationVersion == 1 &&
                         Clean(state.DirectStatus) && !string.IsNullOrWhiteSpace(state.DirectStatus.MediaVerification) && directExists
                 };
@@ -149,9 +151,10 @@ namespace EmbyImmich
                 state.ConnectionVerified = false;
                 state.PermissionsVerified = false;
             }
-            if (state.LibrariesResetPending && status.State == "Completed" && status.Origin != "Scheduled" &&
+            if (state.LibrariesResetPending && (Clean(status) || AcceptedManualSkip(status)) && status.Origin != "Scheduled" &&
                 (!string.IsNullOrWhiteSpace(settings.AlbumIds) || !string.IsNullOrWhiteSpace(settings.DirectAlbumIds)) &&
-                (string.IsNullOrWhiteSpace(settings.AlbumIds) || state.ExportCatalogVerified && Clean(state.ExportStatus) && state.ExportStatus.Origin != "Scheduled") &&
+                (string.IsNullOrWhiteSpace(settings.AlbumIds) || (state.ExportCatalogVerified || AcceptedManualSkip(state.ExportStatus)) &&
+                    CleanExport(state.ExportStatus) && state.ExportStatus.Origin != "Scheduled") &&
                 (string.IsNullOrWhiteSpace(settings.DirectAlbumIds) || state.DirectCatalogVerified && state.DirectMediaVerificationVersion == 1 &&
                     Clean(state.DirectStatus) && state.DirectStatus.Origin != "Scheduled" &&
                     !string.IsNullOrWhiteSpace(state.DirectStatus.MediaVerification)))
@@ -195,7 +198,7 @@ namespace EmbyImmich
             }
         }
 
-        internal void Reset() { lock (sync) Write(new RuntimeState()); }
+        internal void Reset() { lock (sync) Plugin.DeleteSettingsFile(path); }
         internal static bool SameBinding(ImmichConfiguration first, ImmichConfiguration second) =>
             Binding(first) == Binding(second);
 
@@ -272,6 +275,15 @@ namespace EmbyImmich
             }
         }
         private static bool Clean(RefreshStatus status) => status?.State == "Completed" &&
+            string.IsNullOrEmpty(status.Error) && status.Conflicts == 0;
+
+        private static bool CleanExport(RefreshStatus status) => Clean(status) || AcceptedManualSkip(status);
+
+        // A terminal partial status from the previous release was written only after Export verification finished.
+        private static bool AcceptedManualSkip(RefreshStatus status) =>
+            status != null && status.Operation == "Export" && status.Origin == "Manual" &&
+            status.State == "Partial" && status.SkippedConversionsByAdmin && status.PendingConversions > 0 &&
+            status.Stage == "Videos skipped at administrator request" &&
             string.IsNullOrEmpty(status.Error) && status.Conflicts == 0;
     }
 }

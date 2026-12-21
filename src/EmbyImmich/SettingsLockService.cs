@@ -87,6 +87,8 @@ namespace EmbyImmich
             }
         }
 
+        internal void Reset() { lock (sync) Plugin.DeleteSettingsFile(path); }
+
         private bool ReadCore()
         {
             try

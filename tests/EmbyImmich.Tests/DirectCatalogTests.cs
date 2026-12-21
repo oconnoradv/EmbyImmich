@@ -44,8 +44,10 @@ namespace EmbyImmich.Tests
             Assert.Equal(expected, DirectCatalog.FindLibrary(library, albums) != null);
         }
 
-        [Fact]
-        public void MetadataAnchorsResolveStablePhotoAndVideoItemsUnderTheAlbumFolder()
+        [Theory]
+        [InlineData(".mp4", "mp4")]
+        [InlineData(".avi", "avi")]
+        public void MetadataAnchorsResolveStablePhotoAndVideoItemsUnderTheAlbumFolder(string extension, string container)
         {
             var root = Path.Combine(Environment.CurrentDirectory, "direct-catalog-test-" + Guid.NewGuid().ToString("N"));
             var albumsPath = Path.Combine(root, "albums");
@@ -63,8 +65,9 @@ namespace EmbyImmich.Tests
                 var baseUrl = new Uri("http://localhost:8096/emby");
                 var album = new DirectAlbumMetadata { Id = AlbumId, Name = "Holiday", Owner = 42 };
                 var photo = Asset(PhotoId, "image.jpg", "IMAGE", ".jpg", settings, baseUrl);
-                var video = Asset(VideoId, "clip.mp4", "VIDEO", ".mp4", settings, baseUrl);
-                video.Container = "mp4";
+                var video = Asset(VideoId, "clip" + extension, "VIDEO", extension, settings, baseUrl);
+                video.ContentType = container == "avi" ? "video/x-msvideo" : "video/mp4";
+                video.Container = container;
                 video.RunTimeTicks = TimeSpan.FromSeconds(5).Ticks;
                 video.MediaStreams = new List<MediaStream>
                 {
@@ -115,6 +118,7 @@ namespace EmbyImmich.Tests
                 Assert.Equal(photo.MediaUrl, photoItem.Path);
                 Assert.Equal(video.MediaUrl, videoItem.Path);
                 Assert.Equal("Video", videoItem.GetClientTypeName());
+                Assert.Equal(container, videoItem.Container);
                 Assert.Equal(video.RunTimeTicks, videoItem.RunTimeTicks);
                 Assert.Equal("h264", Assert.Single(videoItem.MediaStreams).Codec);
                 Assert.NotEqual(Guid.Empty, photoItem.Id);

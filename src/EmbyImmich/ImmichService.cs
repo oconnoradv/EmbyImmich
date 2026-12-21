@@ -60,6 +60,13 @@ namespace EmbyImmich
     [Authenticated(Roles = "Admin")]
     public sealed class GetImmichSettings : IReturn<ImmichSettingsResponse> { }
 
+    [Route("/EmbyImmich/ImageRisk/Acknowledge", "POST")]
+    [Authenticated(Roles = "Admin")]
+    public sealed class AcknowledgeImmichImageRisk : IReturn<ImmichSettingsResponse>
+    {
+        public bool Understood { get; set; }
+    }
+
     [Route("/EmbyImmich/Settings", "POST")]
     [Authenticated(Roles = "Admin")]
     public sealed class SaveImmichSettings : IReturn<ImmichSettingsResponse>
@@ -98,6 +105,7 @@ namespace EmbyImmich
     {
         public string ResetMessage { get; set; }
         public string BuildVersion { get; set; }
+        public bool ImageRiskAcknowledged { get; set; }
         public string ServerUrl { get; set; }
         public bool HasApiKey { get; set; }
         public List<ImmichAlbumName> AlbumNames { get; set; }
@@ -224,6 +232,25 @@ namespace EmbyImmich
             return ToResponse(Plugin.Instance.ReadSettings());
         }
 
+        public object Post(AcknowledgeImmichImageRisk request)
+        {
+            if (Request == null) throw new UnauthorizedAccessException("Administrator access is required.");
+            var owner = authorization.GetAuthorizationInfo(Request)?.UserId ?? 0;
+            var user = owner > 0 ? users.GetUserById(owner) : null;
+            var policy = user == null ? null : users.GetUserPolicy(user);
+            if (policy == null || !policy.IsAdministrator || policy.IsDisabled)
+                throw new UnauthorizedAccessException("An identified active administrator must acknowledge the image exposure.");
+            if (request == null || !request.Understood)
+                throw new ArgumentException("Confirm that you understand the cached-image exposure.");
+            if (!ExportGate.Wait(0)) throw new InvalidOperationException("Wait for the active refresh or settings operation.");
+            try
+            {
+                Plugin.Instance.AcknowledgeImageRisk();
+                return ToResponse(Plugin.Instance.ReadSettings());
+            }
+            finally { ExportGate.Release(); }
+        }
+
         public async Task<object> Post(SaveImmichSettings request)
         {
             if (Request == null) throw new UnauthorizedAccessException("Administrator access is required.");
@@ -231,6 +258,7 @@ namespace EmbyImmich
             try
             {
                 var existing = Plugin.Instance.ReadSettings();
+                RequireAlbumSelectionAcknowledgement(existing, request);
                 var owner = existing.ExportScheduleOwner;
                 if (request.ExportRefreshInterval != "Disabled")
                 {
@@ -314,8 +342,9 @@ namespace EmbyImmich
                 throw new InvalidOperationException("An export is already running.");
             try
             {
-                Plugin.Instance.SettingsLock.BeginOperation(false);
                 var config = Plugin.Instance.ReadSettings();
+                ImageRisk.RequireAcknowledgement(config);
+                Plugin.Instance.SettingsLock.BeginOperation(false);
                 var selected = ParseAlbumIds(config.AlbumIds);
                 if (!config.ExportPhotos && !config.ExportVideos)
                     throw new ArgumentException("Select photos, videos, or both for export.");
@@ -324,7 +353,7 @@ namespace EmbyImmich
                 using (var client = CreateClient(config))
                 {
                     var managed = new ManagedExport(client, config.OutputRoot);
-                    if (!managed.IsInitialized) managed.Initialize(false);
+                    managed.EnsureInitialized();
                     var preview = await managed.PreviewAsync(selected, config.ExportPhotos, config.ExportVideos, Request.CancellationToken).ConfigureAwait(false);
                     var result = await managed.ApplyAsync(selected, config.ExportPhotos, config.ExportVideos, preview.Snapshot,
                         false, null, Request.CancellationToken).ConfigureAwait(false);
@@ -357,8 +386,9 @@ namespace EmbyImmich
                 throw new InvalidOperationException("An export is already running.");
             try
             {
-                Plugin.Instance.SettingsLock.BeginOperation(request.RemoveMissing);
                 var config = Plugin.Instance.ReadSettings();
+                ImageRisk.RequireAcknowledgement(config);
+                Plugin.Instance.SettingsLock.BeginOperation(request.RemoveMissing);
                 if (config.ExportVideos)
                     throw new InvalidOperationException("Video imports require conversion review. Use the reviewed refresh operation.");
                 using (var client = CreateClient(config))
@@ -371,6 +401,18 @@ namespace EmbyImmich
 
         private static IReadOnlyCollection<Guid> ParseOptionalAlbumIds(string value) =>
             string.IsNullOrWhiteSpace(value) ? Array.Empty<Guid>() : ParseAlbumIds(value);
+
+        internal static void RequireAlbumSelectionAcknowledgement(ImmichConfiguration existing, SaveImmichSettings request)
+        {
+            if (ImageRisk.IsAcknowledged(existing)) return;
+            var exports = ParseOptionalAlbumIds(existing.AlbumIds);
+            var direct = ParseOptionalAlbumIds(existing.DirectAlbumIds);
+            var known = exports.Concat(direct).Concat(ParseOptionalAlbumIds(existing.DisabledAlbumIds));
+            if (ParseOptionalAlbumIds(request.AlbumIds).Except(exports).Any() ||
+                ParseOptionalAlbumIds(request.DirectAlbumIds).Except(direct).Any() ||
+                ParseOptionalAlbumIds(request.DisabledAlbumIds).Except(known).Any())
+                ImageRisk.RequireAcknowledgement(existing);
+        }
 
         internal static IReadOnlyCollection<Guid> ParseAlbumIds(string value)
         {
@@ -392,6 +434,7 @@ namespace EmbyImmich
         internal static ImmichSettingsResponse ToResponse(ImmichConfiguration value) => new ImmichSettingsResponse
         {
             BuildVersion = typeof(Plugin).Assembly.GetName().Version.ToString(),
+            ImageRiskAcknowledged = ImageRisk.IsAcknowledged(value),
             ServerUrl = value.ServerUrl,
             HasApiKey = !string.IsNullOrEmpty(value.ApiKey),
             AllowInsecureHttp = value.AllowInsecureHttp,

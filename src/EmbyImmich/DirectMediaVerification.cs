@@ -148,15 +148,41 @@ namespace EmbyImmich
             ILibraryManager library, IProviderManager providers, IDirectoryService directoryService, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            if (item.GetImageInfo(ImageType.Primary, 0) != null) return;
+            if (HasCachedPhoto(item)) return;
             var response = await read().ConfigureAwait(false);
             using (response.Stream)
             {
                 token.ThrowIfCancellationRequested();
-                if (item.GetImageInfo(ImageType.Primary, 0) != null) return;
+                if (HasCachedPhoto(item)) return;
                 await SavePhotoAsync(item, library.GetLibraryOptions(item), response, providers,
                     directoryService, token).ConfigureAwait(false);
+                if (!HasCachedPhoto(item))
+                    throw new InvalidDataException("Emby did not cache the Direct photo primary preview.");
+                token.ThrowIfCancellationRequested();
+                library.UpdateImages(item);
+                var stored = library.GetItemList(new InternalItemsQuery
+                {
+                    ItemIds = new[] { item.InternalId }, GroupByPresentationUniqueKey = false
+                }).OfType<Photo>().SingleOrDefault(value => value.InternalId == item.InternalId);
+                if (stored == null || !HasCachedPhoto(stored))
+                    throw new InvalidDataException("Emby did not persist the Direct photo primary preview in its photo index.");
+                item.SetImage(stored.GetImageInfo(ImageType.Primary, 0), 0);
             }
+        }
+
+        private static bool HasCachedPhoto(BaseItem item)
+        {
+            var image = item.GetImageInfo(ImageType.Primary, 0);
+            if (image == null || string.IsNullOrWhiteSpace(image.Path)) return false;
+            Uri uri;
+            if (Uri.TryCreate(image.Path, UriKind.Absolute, out uri) && !uri.IsFile) return false;
+            try
+            {
+                return (File.GetAttributes(uri != null && uri.IsFile ? uri.LocalPath : image.Path) &
+                    FileAttributes.Directory) == 0;
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
         }
 
         internal static Task SavePhotoAsync(BaseItem item, MediaBrowser.Model.Configuration.LibraryOptions options,

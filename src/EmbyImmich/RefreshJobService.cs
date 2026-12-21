@@ -226,6 +226,7 @@ namespace EmbyImmich
             if (scheduled && request.Operation != "Export")
                 throw new ArgumentException("Schedules may only run Export without removal.");
             var config = Plugin.Instance.ReadSettings();
+            ImageRisk.RequireAcknowledgement(config);
             var operation = request.Operation;
             var snapshot = request.Snapshot;
             var remove = request.RemoveMissing;
@@ -239,11 +240,12 @@ namespace EmbyImmich
             if (policy == null || !policy.IsAdministrator || policy.IsDisabled)
                 throw new UnauthorizedAccessException("An identified active Emby administrator is required for refresh.");
             if (operation == "Direct" || operation == "Both")
-                ImmichChannel.RequireAdministrator(users, owner);
+                DirectCatalog.RequireAdministrator(users, owner);
             string Prepare()
             {
-                Plugin.Instance.SettingsLock.BeginOperation(operation == "Apply" && remove);
                 config = Plugin.Instance.ReadSettings();
+                ImageRisk.RequireAcknowledgement(config);
+                Plugin.Instance.SettingsLock.BeginOperation(operation == "Apply" && remove);
                 if (scheduled && Plugin.Instance.Runtime.IsSchedulePaused(config))
                     throw new InvalidOperationException("Scheduled Export is paused until an administrator resumes or rebuilds the libraries.");
                 if (operation == "Both")
@@ -255,7 +257,7 @@ namespace EmbyImmich
                 if (operation == "Direct" || operation == "Both")
                 {
                     ImmichService.ParseAlbumIds(config.DirectAlbumIds);
-                    if (!string.IsNullOrWhiteSpace(config.EmbyPublicUrl)) NativeMediaTickets.ValidateBaseUrl(config.EmbyPublicUrl);
+                    if (!string.IsNullOrWhiteSpace(config.EmbyPublicUrl)) EmbyLoopbackUrl.Validate(config.EmbyPublicUrl);
                 }
                 if (operation != "Direct")
                 {
@@ -297,7 +299,7 @@ namespace EmbyImmich
                     }
                     if (phase == "Export")
                     {
-                        if (!managed.IsInitialized) managed.Initialize(false);
+                        managed.EnsureInitialized();
                         var checkpoint = Plugin.Instance.Checkpoints.Begin(config, "Export", owner);
                         var albums = await client.GetAlbumsAsync(token).ConfigureAwait(false);
                         var fingerprints = new System.Collections.Generic.Dictionary<Guid, string>();
@@ -337,7 +339,7 @@ namespace EmbyImmich
                         var thumbnails = config.ExportVideos ? await FillExportThumbnailsAsync(managed, client, config,
                             selected, user, token).ConfigureAwait(false) : null;
                         await VerifyInventoriesAsync(client, fingerprints, token).ConfigureAwait(false);
-                        if (counts.Conflicts == 0 && approval.Skipped == 0) Plugin.Instance.Runtime.RecordCatalog(config, false);
+                        if (approval.CanVerifyCatalog(counts.Conflicts)) Plugin.Instance.Runtime.RecordCatalog(config, false);
                         progress(new ExportProgress { Stage = "Export libraries verified", Counts = counts, CompletedAlbums = completed,
                             PendingConversions = approval.Skipped, QueuedConversions = queued, MediaVerification = thumbnails });
                         return;
@@ -352,7 +354,7 @@ namespace EmbyImmich
                     var appliedThumbnails = config.ExportVideos ? await FillExportThumbnailsAsync(managed, client, config,
                         selected, user, token).ConfigureAwait(false) : null;
                     await VerifyInventoriesAsync(client, reviewedInventories, token).ConfigureAwait(false);
-                    if (result.Conflicts == 0 && approval.Skipped == 0) Plugin.Instance.Runtime.RecordCatalog(config, false);
+                    if (approval.CanVerifyCatalog(result.Conflicts)) Plugin.Instance.Runtime.RecordCatalog(config, false);
                     progress(new ExportProgress { Stage = "Export libraries verified", Counts = result,
                         PendingConversions = approval.Skipped, QueuedConversions = pendingQueue, MediaVerification = appliedThumbnails });
                 }

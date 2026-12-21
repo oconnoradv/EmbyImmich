@@ -30,6 +30,7 @@ namespace EmbyImmich
         public string MediaVerification { get; set; }
         public string ConversionReviewId { get; set; }
         public int PendingConversions { get; set; }
+        public bool SkippedConversionsByAdmin { get; set; }
         public int QueuedConversions { get; set; }
         public bool CanResume { get; set; }
         public int CompletedAlbums { get; set; }
@@ -111,6 +112,9 @@ namespace EmbyImmich
                 status = initial?.Copy(false) ?? new RefreshStatus();
                 exportStatus = initial?.ExportStatus?.Copy(false);
                 directStatus = initial?.DirectStatus?.Copy(false);
+                work = Task.CompletedTask;
+                userCancelled = false;
+                conversionDecision = null;
             }
         }
         internal Task Work { get { lock (sync) return work; } }
@@ -176,6 +180,7 @@ namespace EmbyImmich
                     {
                         token.ThrowIfCancellationRequested();
                         status.State = "Running";
+                        status.SkippedConversionsByAdmin = !approved;
                         status.Stage = approved ? "Conversion approved" : "Skipping videos that need conversion";
                         status.ConversionReviewId = null;
                         persist?.Invoke(status.Copy(false));
@@ -221,6 +226,7 @@ namespace EmbyImmich
                     var completed = status.Copy(false);
                     completed.State = exportError != null ? "Failed" : completed.PendingConversions > 0 ? "Partial" : "Completed";
                     completed.Stage = exportError != null ? completed.Stage : completed.PendingConversions > 0 ?
+                        completed.SkippedConversionsByAdmin ? "Videos skipped at administrator request" :
                         "Import incomplete; videos needing conversion remain for review" : "Complete";
                     completed.Error = exportError == null ? null : OperationErrors.Describe(exportError, secret);
                     completed.SetupField = exportError == null ? null : OperationErrors.SetupField(exportError);
@@ -283,7 +289,8 @@ namespace EmbyImmich
                             if (userCancelled || cancellation.IsCancellationRequested) throw new OperationCanceledException(cancellation.Token);
                             status.State = status.PendingConversions > 0 ? "Partial" : "Completed";
                             status.Stage = status.PendingConversions > 0
-                                ? "Import incomplete; videos needing conversion remain for review" : "Complete";
+                                ? status.SkippedConversionsByAdmin ? "Videos skipped at administrator request" :
+                                    "Import incomplete; videos needing conversion remain for review" : "Complete";
                         }
                     }
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested || CancellationRequested())

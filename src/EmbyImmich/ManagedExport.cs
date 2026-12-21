@@ -18,7 +18,28 @@ namespace EmbyImmich
         private readonly string root;
         private readonly string manifestPath;
         private readonly Action<ExportProgress> progress;
-        internal bool IsInitialized => File.Exists(manifestPath);
+        internal bool IsInitialized
+        {
+            get
+            {
+                try
+                {
+                    var attributes = File.GetAttributes(manifestPath);
+                    if ((attributes & FileAttributes.Directory) != 0)
+                        throw new InvalidDataException("The managed export manifest path is a directory, not a file. Existing contents were not changed.");
+                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("Managed export paths must not contain symbolic links.");
+                    return true;
+                }
+                catch (FileNotFoundException) { return false; }
+                catch (UnauthorizedAccessException error) { throw ManifestAccessError("inspect", error); }
+            }
+        }
+
+        internal void EnsureInitialized()
+        {
+            if (!IsInitialized) Initialize(false);
+        }
 
         internal ManagedExport(ImmichClient client, string outputRoot, Action<ExportProgress> progress = null)
             : this(outputRoot)
@@ -494,12 +515,17 @@ namespace EmbyImmich
         {
             ExportPaths.ValidateRoot(root, requireEmpty);
             var manifest = new Manifest { Version = 2, Root = root, Server = client.ServerIdentity };
-            using (var file = new FileStream(manifestPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            try
             {
-                var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(manifest));
-                file.Write(bytes, 0, bytes.Length);
-                file.Flush(true);
+                using (var file = new FileStream(manifestPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(manifest));
+                    file.Write(bytes, 0, bytes.Length);
+                    file.Flush(true);
+                }
             }
+            catch (UnauthorizedAccessException error) { throw ManifestAccessError("create", error); }
+            catch (IOException error) { throw ManifestWriteError("create", error); }
         }
 
         internal async Task<ManagedPreview> PreviewAsync(IReadOnlyCollection<Guid> selected, bool photos, bool videos, CancellationToken token)
@@ -816,9 +842,15 @@ namespace EmbyImmich
 
         private Manifest ReadManifest()
         {
+            try { return ReadManifestCore(); }
+            catch (UnauthorizedAccessException error) { throw ManifestAccessError("read", error); }
+        }
+
+        private Manifest ReadManifestCore()
+        {
             ExportPaths.ValidateRoot(root, false);
             EnsureRegularFile(manifestPath);
-            if (!File.Exists(manifestPath))
+            if (!IsInitialized)
                 throw new InvalidOperationException("Managed tracking is not enabled for this output directory.");
             if (new FileInfo(manifestPath).Length > MaxManifestBytes)
                 throw new InvalidDataException("The managed export manifest is too large.");
@@ -962,8 +994,21 @@ namespace EmbyImmich
                 }
                 File.Replace(temp, manifestPath, null);
             }
+            catch (UnauthorizedAccessException error) { throw ManifestAccessError("replace", error); }
+            catch (IOException error) { throw ManifestWriteError("replace", error); }
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
+
+        private UnauthorizedAccessException ManifestAccessError(string operation, UnauthorizedAccessException error) =>
+            new UnauthorizedAccessException("Cannot " + operation + " the managed Export manifest '" + manifestPath +
+                "'. Check the Emby service account's directory and file permissions and, in a container, the mount's write access. " +
+                "Access denied is not a missing manifest; factory reset does not change filesystem permissions. " + error.Message, error);
+
+        private IOException ManifestWriteError(string operation, IOException error) =>
+            new IOException("Cannot " + operation + " the managed Export manifest '" + manifestPath +
+                "'. The Export directory must allow file creation and replacement by the Emby service account. " +
+                "Check for a read-only mount, an existing conflicting path, or a filesystem error; existing content is not adopted. " +
+                error.Message, error);
 
         private string FullPath(ManagedFile file) => Path.Combine(GetDirectory(file.AlbumId, file.AlbumName, false), file.AssetId.ToString("D") + file.Extension);
         private string RecordPath(ManagedFile file) => Path.Combine("albums",

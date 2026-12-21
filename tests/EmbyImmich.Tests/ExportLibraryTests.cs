@@ -69,7 +69,7 @@ namespace EmbyImmich.Tests
                 else if (mode == "unowned") Assert.Null(item.GetImageInfo(ImageType.Primary, 0));
                 else
                 {
-                    Assert.EndsWith("ExportLibraryDelivery.png", item.GetImageInfo(ImageType.Primary, 0).Path);
+                    Assert.EndsWith("ExportLibraryDeliveryWide.png", item.GetImageInfo(ImageType.Primary, 0).Path);
                     Assert.True(File.Exists(item.GetImageInfo(ImageType.Primary, 0).Path));
                     service.CreateForRoot(root);
                     Assert.Equal(1, updates);

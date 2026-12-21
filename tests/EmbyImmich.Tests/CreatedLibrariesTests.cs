@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Entities;
 using Xunit;
 
@@ -14,7 +15,33 @@ namespace EmbyImmich.Tests
     public sealed class CreatedLibrariesTests
     {
         [Fact]
-        public async Task OptedInCleanupClearsOnlySelectionsAssociatedWithSuccessfullyCleanedLibraries()
+        public void LegacyGuidanceDetectsOnlyExistingSingleLocationLibraries()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "immich-guidance");
+            var direct = Path.Combine(root, "direct", "albums");
+            var export = Path.Combine(root, "export", "albums");
+            var settings = new ImmichConfiguration
+            {
+                OutputRoot = Path.Combine(root, "export"),
+                DirectLibraryName = "Streaming",
+                ExportLibraryName = "Exports"
+            };
+            var records = new[] { new CreatedLibrary { Kind = "Direct", ItemId = "1", Path = direct } };
+            var folders = new[]
+            {
+                new VirtualFolderInfo { ItemId = "1", Name = "Renamed Direct", Locations = new[] { direct } },
+                new VirtualFolderInfo { ItemId = "2", Name = "Exports", Locations = new[] { export } },
+                new VirtualFolderInfo { ItemId = "3", Name = "Other", Locations = new[] { Path.Combine(root, "other") } },
+                new VirtualFolderInfo { ItemId = "4", Name = "Immich Gallery", Locations = new[] { direct, export } }
+            };
+            Assert.Equal(new[] { "Renamed Direct", "Exports" },
+                SetupService.FindLegacyLibraryNames(folders, records, settings, direct));
+            Assert.Empty(SetupService.FindLegacyLibraryNames(Array.Empty<VirtualFolderInfo>(), records, settings, direct));
+            Assert.Empty(SetupService.FindLegacyLibraryNames(new[] { folders[2], folders[3] }, records, settings, direct));
+        }
+
+        [Fact]
+        public async Task SuccessfulCleanupClearsAllLibraryAndDirectorySelections()
         {
             using (var fixture = new Fixture())
             {
@@ -27,31 +54,31 @@ namespace EmbyImmich.Tests
                     JsonSerializer.Serialize(new DirectAlbumMetadata { Id = removedDisabled }));
                 var settings = new ImmichConfiguration { AlbumIds = Guid.NewGuid().ToString(), DirectAlbumIds = Guid.NewGuid().ToString(),
                     DisabledAlbumIds = removedDisabled + ", " + retainedDisabled, EnableNativeDirect = true, ExportRefreshInterval = "1" };
-                var originalExport = settings.AlbumIds;
                 var result = await fixture.Store.ResetAsync(fixture.Library, true, CancellationToken.None);
-                SetupService.ClearCleanedSelections(settings, result);
-                Assert.Equal(originalExport, settings.AlbumIds);
+                SetupService.ClearLibrarySelections(settings);
+                Assert.Equal("", settings.AlbumIds);
                 Assert.Equal("", settings.DirectAlbumIds);
-                Assert.Equal(retainedDisabled.ToString(), settings.DisabledAlbumIds);
+                Assert.Equal("", settings.DisabledAlbumIds);
                 Assert.False(settings.EnableNativeDirect);
-                Assert.Equal("1", settings.ExportRefreshInterval);
+                Assert.Equal("Disabled", settings.ExportRefreshInterval);
                 Assert.False(File.Exists(Path.Combine(directory, DirectCatalog.AlbumMetadataName)));
             }
         }
 
         [Fact]
-        public void ExportCleanupDisablesSchedulingWithoutDroppingDirectSelections()
+        public void LibraryResetClearsDeliveryStateButPreservesConnection()
         {
             var settings = new ImmichConfiguration { AlbumIds = Guid.NewGuid().ToString(), DirectAlbumIds = Guid.NewGuid().ToString(),
-                EnableNativeDirect = true, ExportRefreshInterval = "1" };
-            var direct = settings.DirectAlbumIds;
-            var result = new LibraryResetResult();
-            result.CleanedKinds.Add("Export");
-            SetupService.ClearCleanedSelections(settings, result);
+                EnableNativeDirect = true, ExportRefreshInterval = "1", OutputRoot = "old root",
+                ServerUrl = "https://immich.example", ApiKey = "key" };
+            SetupService.ClearLibrarySelections(settings);
             Assert.Equal("", settings.AlbumIds);
-            Assert.Equal(direct, settings.DirectAlbumIds);
-            Assert.True(settings.EnableNativeDirect);
+            Assert.Equal("", settings.DirectAlbumIds);
+            Assert.False(settings.EnableNativeDirect);
             Assert.Equal("Disabled", settings.ExportRefreshInterval);
+            Assert.Null(settings.OutputRoot);
+            Assert.Equal("https://immich.example", settings.ServerUrl);
+            Assert.Equal("key", settings.ApiKey);
         }
 
         [Fact]
@@ -64,11 +91,11 @@ namespace EmbyImmich.Tests
             result.CleanedKinds.Add("Export");
             await Assert.ThrowsAsync<IOException>(() => SetupService.CompleteCleanupAsync(
                 () => Task.FromException<LibraryResetResult>(new IOException("Partial removal")),
-                outcome => { SetupService.ClearCleanedSelections(settings, outcome); saved = true; }));
+                outcome => { SetupService.ClearLibrarySelections(settings); saved = true; }));
             Assert.False(saved);
             Assert.Equal(original, settings.AlbumIds);
             await SetupService.CompleteCleanupAsync(() => Task.FromResult(result),
-                outcome => { SetupService.ClearCleanedSelections(settings, outcome); saved = true; });
+                outcome => { SetupService.ClearLibrarySelections(settings); saved = true; });
             Assert.True(saved);
             Assert.Equal("", settings.AlbumIds);
         }
@@ -207,7 +234,7 @@ namespace EmbyImmich.Tests
                 var selected = settings.DirectAlbumIds;
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     SetupService.CompleteCleanupAsync(() => fixture.Store.ResetAsync(manager, true, CancellationToken.None),
-                        outcome => SetupService.ClearCleanedSelections(settings, outcome)));
+                        outcome => SetupService.ClearLibrarySelections(settings)));
                 Assert.Single(fixture.Folders);
                 Assert.Single(fixture.Store.Read());
                 Assert.Equal(selected, settings.DirectAlbumIds);
@@ -235,17 +262,134 @@ namespace EmbyImmich.Tests
         }
 
         [Fact]
-        public async Task UnavailableContentRootBlocksDroppingButNotLibraryOnlyReset()
+        public async Task ExternallyRemovedContentDoesNotBlockResetAndOwnershipIsRetained()
         {
             using (var fixture = new Fixture())
             {
                 fixture.Register("Direct", "7", fixture.Albums);
                 Directory.Delete(fixture.Albums);
-                await Assert.ThrowsAsync<DirectoryNotFoundException>(() =>
-                    fixture.Store.ResetAsync(fixture.Library, true, CancellationToken.None));
-                Assert.Equal(0, fixture.Removes);
+                var result = await fixture.Store.ResetAsync(fixture.Library, true, CancellationToken.None);
+                Assert.Contains("were not found and were not touched", result.Message);
+                Assert.Contains("Direct", result.CleanedKinds);
+                Assert.Single(fixture.Store.Read());
+                Assert.False(Directory.Exists(fixture.Albums));
                 await fixture.Store.ResetAsync(fixture.Library, false, CancellationToken.None);
                 Assert.Empty(fixture.Folders);
+                Assert.Equal(1, fixture.Removes);
+            }
+        }
+
+        [Fact]
+        public async Task ExternallyRemovedContentDoesNotBlockAlbumDeletionAfterLibraryReset()
+        {
+            using (var fixture = new Fixture())
+            {
+                fixture.Register("Direct", "7", fixture.Albums);
+                Directory.Delete(fixture.Albums);
+                await fixture.Store.ResetAsync(fixture.Library, false, CancellationToken.None);
+                var missing = await fixture.Store.DeleteAlbumAsync(fixture.Library, Guid.NewGuid(),
+                    new ImmichConfiguration(), fixture.Albums,
+                    (_, __) => throw new Exception("Missing content must not be scanned"), CancellationToken.None);
+                Assert.Equal(1, missing);
+                Assert.Single(fixture.Store.Read());
+                Assert.False(Directory.Exists(fixture.Albums));
+            }
+        }
+
+        [Fact]
+        public async Task DirectoryShapedOwnershipRecordCannotBeTreatedAsNoLibraries()
+        {
+            using (var fixture = new Fixture())
+            {
+                fixture.Register("Direct", "7", fixture.Albums);
+                File.Delete(fixture.ReceiptPath);
+                Directory.CreateDirectory(fixture.ReceiptPath);
+                await Assert.ThrowsAsync<InvalidDataException>(() =>
+                    fixture.Store.ResetAsync(fixture.Library, false, CancellationToken.None));
+                Assert.Single(fixture.Folders);
+                Assert.Equal(0, fixture.Removes);
+            }
+        }
+
+        [Fact]
+        public async Task ReplacedContentDirectoryIsNotTreatedAsMissing()
+        {
+            using (var fixture = new Fixture())
+            {
+                fixture.Register("Direct", "7", fixture.Albums);
+                Directory.Delete(fixture.Albums);
+                File.WriteAllText(fixture.Albums, "unmanaged");
+                await Assert.ThrowsAsync<InvalidDataException>(() =>
+                    fixture.Store.ResetAsync(fixture.Library, true, CancellationToken.None));
+                await Assert.ThrowsAsync<InvalidDataException>(() => fixture.Store.DeleteAlbumAsync(fixture.Library,
+                    Guid.NewGuid(), new ImmichConfiguration(), fixture.Albums, (_, __) => Task.CompletedTask, CancellationToken.None));
+                Assert.Equal("unmanaged", File.ReadAllText(fixture.Albums));
+                Assert.Equal(0, fixture.Removes);
+            }
+        }
+
+        [Fact]
+        public async Task ResetRemovesOrphanedIndexItemsButNotNeighboringPathsOrFiles()
+        {
+            using (var fixture = new Fixture())
+            {
+                fixture.Register("Direct", "7", fixture.Albums);
+                var file = Path.Combine(fixture.Albums, "keep.jpg");
+                File.WriteAllText(file, "unmanaged");
+                fixture.Items.Add(new Photo { InternalId = 10, Path = file });
+                fixture.Items.Add(new Photo { InternalId = 11, Path = fixture.Albums + "-other\\photo.jpg" });
+                var result = await fixture.Store.ResetAsync(fixture.Library, false, CancellationToken.None);
+                Assert.Equal(11, Assert.Single(fixture.Items).InternalId);
+                Assert.Contains("Removed 1 indexed content items", result.Message);
+                Assert.Equal("unmanaged", File.ReadAllText(file));
+            }
+        }
+
+        [Fact]
+        public async Task ResetRetainsIndexItemsSharedWithUnrelatedLibraries()
+        {
+            using (var fixture = new Fixture())
+            {
+                fixture.Register("Direct", "7", fixture.Albums);
+                fixture.Folders.Add(new VirtualFolderInfo { ItemId = "8", Locations = new[] { fixture.Root } });
+                fixture.Items.Add(new Photo { InternalId = 10, Path = Path.Combine(fixture.Albums, "photo.jpg") });
+                var result = await fixture.Store.ResetAsync(fixture.Library, false, CancellationToken.None);
+                Assert.Single(fixture.Items);
+                Assert.Contains("shared with unrelated", result.Message);
+                Assert.Equal("8", Assert.Single(fixture.Folders).ItemId);
+            }
+        }
+
+        [Fact]
+        public async Task FailedIndexCleanupDoesNotReportResetSuccess()
+        {
+            using (var fixture = new Fixture())
+            {
+                fixture.Register("Direct", "7", fixture.Albums);
+                fixture.Items.Add(new Photo { InternalId = 10, Path = Path.Combine(fixture.Albums, "photo.jpg") });
+                fixture.FailItemDeletion = true;
+                var applied = false;
+                await Assert.ThrowsAsync<InvalidOperationException>(() => SetupService.CompleteCleanupAsync(
+                    () => fixture.Store.ResetAsync(fixture.Library, false, CancellationToken.None),
+                    _ => applied = true));
+                Assert.False(applied);
+                Assert.Single(fixture.Store.Read());
+            }
+        }
+
+        [Fact]
+        public async Task MissingAlbumCleanupRemovesOnlyThatAlbumsOrphanedIndex()
+        {
+            using (var fixture = new Fixture())
+            {
+                fixture.Register("Direct", "7", fixture.Albums);
+                Directory.Delete(fixture.Albums);
+                var album = Guid.NewGuid();
+                fixture.Items.Add(new Photo { InternalId = 10, Path = Path.Combine(fixture.Albums, album.ToString("D"), "photo.jpg") });
+                fixture.Items.Add(new Photo { InternalId = 11, Path = Path.Combine(fixture.Albums, Guid.NewGuid().ToString("D"), "photo.jpg") });
+                await fixture.Store.DeleteAlbumAsync(fixture.Library, album, new ImmichConfiguration(), fixture.Albums,
+                    (_, __) => throw new Exception("Missing directory must not be scanned"), CancellationToken.None);
+                Assert.Equal(11, Assert.Single(fixture.Items).InternalId);
             }
         }
 
@@ -302,6 +446,8 @@ namespace EmbyImmich.Tests
             internal List<VirtualFolderInfo> Folders { get; } = new List<VirtualFolderInfo>();
             internal ILibraryManager Library { get; }
             internal int Removes { get; private set; }
+            internal List<BaseItem> Items { get; } = new List<BaseItem>();
+            internal bool FailItemDeletion { get; set; }
             internal Fixture()
             {
                 Directory.CreateDirectory(Albums);
@@ -309,6 +455,16 @@ namespace EmbyImmich.Tests
                 Library = Stub<ILibraryManager>.Create((method, arguments) =>
                 {
                     if (method.Name == "GetVirtualFolders") return Folders;
+                    if (method.Name == "GetItemList") return Items.ToArray();
+                    if (method.Name == "GetItemById") return Items.SingleOrDefault(item => item.InternalId == (long)arguments[0]);
+                    if (method.Name == "DeleteItem")
+                    {
+                        var options = (DeleteOptions)arguments[1];
+                        Assert.False(options.DeleteFileLocation);
+                        Assert.False(options.DeleteFromExternalProvider);
+                        if (!FailItemDeletion) Items.Remove((BaseItem)arguments[0]);
+                        return null;
+                    }
                     if (method.Name == "RemoveVirtualFolder")
                     {
                         Assert.False((bool)arguments[1]);
