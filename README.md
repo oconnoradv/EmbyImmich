@@ -106,7 +106,7 @@ Export-directory notice.
 | --- | --- | --- |
 | Emby cached-image exposure without sign-in | [#4](https://github.com/oconnoradv/EmbyImmich/issues/4) | Cached Direct/Export images can remain accessible after uninstall. Library permissions and acknowledgment do not secure image endpoints; see the warning above. |
 | Firefox Export video stutter | [#1](https://github.com/oconnoradv/EmbyImmich/issues/1) | One reported video stutters during below-real-time Emby transcoding but plays in Edge. A plugin-conversion defect is not established. |
-| Emby home-page "non-concurrent collections" error | Not yet isolated | Observed in Emby's user-settings code on the 4.11.0.27 test server. A full container restart cleared it; an in-app restart did not. Trigger unknown; do not reset libraries to address it. |
+| Emby home-page "non-concurrent collections" error | [#7 (closed reference)](https://github.com/oconnoradv/EmbyImmich/issues/7) | Observed in Emby's user-settings code on the 4.11.0.27 test server. A full container restart cleared it; an in-app restart did not. Trigger unknown; do not reset libraries to address it. |
 
 ### Automated checks
 
