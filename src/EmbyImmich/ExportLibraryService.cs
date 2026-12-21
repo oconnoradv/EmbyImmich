@@ -44,9 +44,22 @@ namespace EmbyImmich
             try
             {
                 var settings = Plugin.Instance.ReadSettings();
-                return CreateForRoot(settings.OutputRoot, true, settings.ExportLibraryName);
+                return CreateGalleryForRoot(settings.OutputRoot);
             }
             finally { ImmichService.ExportGate.Release(); }
+        }
+
+        private LibraryCreationResult CreateGalleryForRoot(string outputRoot)
+        {
+            var root = ExportPaths.ValidateRoot(outputRoot, false);
+            var albums = Path.Combine(root, "albums");
+            if (!Directory.Exists(albums)) throw new InvalidOperationException("Export at least one album before creating the gallery.");
+            ExportPaths.EnsureNoLinks(albums);
+            var direct = Path.Combine(Path.GetFullPath(pluginConfigurationsPath), "EmbyImmich", "DirectCatalog", "albums");
+            var gallery = new ImmichGallery(library, createdLibraries, direct, root).Ensure();
+            ImmichGallery.LabelRoots(library, gallery, direct, pluginConfigurationsPath);
+            LibraryArtwork.ApplyIfMissing(library, ImmichGallery.ResolveRoot(library, gallery), pluginConfigurationsPath, "Gallery");
+            return new LibraryCreationResult { Name = gallery.Name, ItemId = gallery.ItemId };
         }
 
         internal LibraryCreationResult CreateForRoot(string outputRoot, bool queueScan = true, string configuredName = null)
@@ -121,7 +134,7 @@ namespace EmbyImmich
             Action<ExportProgress> progress, CancellationToken token, bool normalize = true)
         {
             progress(new ExportProgress { Stage = "Creating or checking export library" });
-            var result = CreateForRoot(outputRoot, false, Plugin.Instance.ReadSettings().ExportLibraryName);
+            var result = CreateGalleryForRoot(outputRoot);
             long internalId;
             Guid id;
             var root = long.TryParse(result.ItemId, NumberStyles.None, CultureInfo.InvariantCulture, out internalId) ?
@@ -130,6 +143,7 @@ namespace EmbyImmich
             progress(new ExportProgress { Stage = "Scanning export library" });
             var albums = Path.Combine(Path.GetFullPath(outputRoot), "albums");
             var physical = await AlbumIndex.ScanAsync(library, fileSystem, albums, token).ConfigureAwait(false);
+            ImmichGallery.Label(library, physical, "Export");
             progress(new ExportProgress { Stage = "Verifying export album and media index" });
             var folders = library.GetItemList(new InternalItemsQuery
             {

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Version>0.3.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="mediabrowser.server.core" Version="4.11.0.24-beta" />
+    <PackageReference Include="System.Memory" Version="4.6.3" />
+    <EmbeddedResource Include="..\..\src\EmbyImmich\Resources\ImmichLibrary.png" LogicalName="EmbyImmich.ChannelProbe.Sample.png" />
+  </ItemGroup>
+</Project>

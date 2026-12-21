@@ -28,6 +28,18 @@ namespace EmbyImmich
         public long ExportScheduleOwner { get; set; }
         public System.DateTimeOffset? ExportScheduleNextAt { get; set; }
         public string ExportScheduleMessage { get; set; }
+        public int ImageRiskAcknowledgementVersion { get; set; }
+    }
+    internal static class ImageRisk
+    {
+        internal const int CurrentVersion = 1;
+        internal static bool IsAcknowledged(ImmichConfiguration settings) =>
+            settings != null && settings.ImageRiskAcknowledgementVersion == CurrentVersion;
+        internal static void RequireAcknowledgement(ImmichConfiguration settings)
+        {
+            if (!IsAcknowledged(settings))
+                throw new InvalidOperationException("An administrator must acknowledge Emby's cached-image exposure before refreshing.");
+        }
     }
     public sealed class ImmichAlbumName
     {

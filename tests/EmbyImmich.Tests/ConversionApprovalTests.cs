@@ -23,6 +23,9 @@ namespace EmbyImmich.Tests
             Assert.Equal(expected, await policy.DecideAsync(true, CancellationToken.None));
             Assert.Equal(1, prompts);
             Assert.Equal(approve ? 0 : 2, policy.Skipped);
+            Assert.Equal(!approve, policy.SkippedByAdministrator);
+            Assert.True(policy.CanVerifyCatalog(0));
+            Assert.False(policy.CanVerifyCatalog(1));
         }
 
         [Fact]
@@ -33,6 +36,8 @@ namespace EmbyImmich.Tests
             Assert.Equal(ManagedExport.VideoImportDecision.Skip, await policy.DecideAsync(true, CancellationToken.None));
             Assert.Equal(ManagedExport.VideoImportDecision.Skip, await policy.DecideAsync(true, CancellationToken.None));
             Assert.Equal(2, policy.Skipped);
+            Assert.False(policy.SkippedByAdministrator);
+            Assert.False(policy.CanVerifyCatalog(0));
         }
 
         [Fact]

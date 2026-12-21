@@ -15,15 +15,21 @@ namespace EmbyImmich
 
         internal static string ValidateRoot(string root, bool requireEmpty)
         {
+            var full = GetFullRootPath(root);
+            if (!Directory.Exists(full)) throw new DirectoryNotFoundException("The output directory must already exist.");
+            EnsureNoLinks(full);
+            if (requireEmpty && Directory.EnumerateFileSystemEntries(full).Any())
+                throw new InvalidOperationException("The output directory must be empty.");
+            return full;
+        }
+
+        internal static string GetFullRootPath(string root)
+        {
             if (string.IsNullOrWhiteSpace(root) || !Path.IsPathRooted(root))
                 throw new ArgumentException("Specify an absolute output directory.", nameof(root));
             var full = Path.GetFullPath(root);
             if (!string.Equals(Path.GetPathRoot(root), Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Specify a fully qualified output directory.", nameof(root));
-            if (!Directory.Exists(full)) throw new DirectoryNotFoundException("The output directory must already exist.");
-            EnsureNoLinks(full);
-            if (requireEmpty && Directory.EnumerateFileSystemEntries(full).Any())
-                throw new InvalidOperationException("The output directory must be empty.");
             return full;
         }
 

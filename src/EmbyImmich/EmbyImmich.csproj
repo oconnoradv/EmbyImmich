@@ -3,7 +3,7 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>1.2.12</Version>
+    <Version>1.2.24</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="mediabrowser.server.core" Version="4.11.0.24-beta" />
@@ -16,6 +16,10 @@
     <EmbeddedResource Include="Resources\DirectLibrary.png" />
     <EmbeddedResource Include="Resources\DirectLibraryDelivery.png" />
     <EmbeddedResource Include="Resources\ExportLibraryDelivery.png" />
+    <EmbeddedResource Include="Resources\DirectLibraryDeliveryWide.png" />
+    <EmbeddedResource Include="Resources\ExportLibraryDeliveryWide.png" />
+    <EmbeddedResource Include="Resources\ImmichLibrary.png" />
+    <EmbeddedResource Include="Resources\EmbyImmichFlower.svg" />
     <EmbeddedResource Include="Resources\DirectLibrary-artwork.txt" />
   </ItemGroup>
 </Project>

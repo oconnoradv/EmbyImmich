@@ -54,10 +54,12 @@ namespace EmbyImmich
         internal static VirtualFolderInfo FindLibrary(ILibraryManager library, string albumsRoot,
             string configuredName = null, CreatedLibraries ownership = null) =>
             library.GetVirtualFolders().SingleOrDefault(folder =>
-                folder.Locations?.Length == 1 && SamePath(folder.Locations[0], albumsRoot) &&
-                (string.Equals(folder.Name, configuredName ?? LibraryName, StringComparison.OrdinalIgnoreCase) ||
+                folder.Locations != null && folder.Locations.Any(path => SamePath(path, albumsRoot)) &&
+                ((folder.Locations.Length == 2 && string.Equals(folder.Name, ImmichGallery.Name, StringComparison.OrdinalIgnoreCase) &&
+                    ownership?.Owns("Direct", folder, albumsRoot) == true) ||
+                 (folder.Locations.Length == 1 && (string.Equals(folder.Name, configuredName ?? LibraryName, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(folder.Name, LibraryName, StringComparison.OrdinalIgnoreCase) ||
-                    ownership?.Owns("Direct", folder, albumsRoot) == true) &&
+                    ownership?.Owns("Direct", folder, albumsRoot) == true))) &&
                 ExportLibraryService.IsMixed(folder.CollectionType) && folder.LibraryOptions?.EnablePhotos == true &&
                 !folder.LibraryOptions.CollapseSingleItemFolders);
 
@@ -143,14 +145,13 @@ namespace EmbyImmich
             }
 
             EnsureCatalogDirectories(root, albumsPath);
+            var direct = new ImmichGallery(library, new CreatedLibraries(configuration.ApplicationPaths),
+                albumsPath, settings.OutputRoot).Ensure();
             WriteCatalog(albumsPath, catalog, token);
-            EnsureLibrary(albumsPath, settings.DirectLibraryName);
-            RequireRestrictedLibrary(users, library, settings.DirectLibraryName, albumsPath);
-            var direct = library.GetVirtualFolders().Single(folder =>
-                folder.Locations?.Length == 1 && SamePath(folder.Locations[0], albumsPath) &&
-                (string.Equals(folder.Name, settings.DirectLibraryName, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(folder.Name, LibraryName, StringComparison.OrdinalIgnoreCase) ||
-                    new CreatedLibraries(configuration.ApplicationPaths).Owns("Direct", folder, albumsPath)));
+            ImmichGallery.LabelRoots(library, direct, albumsPath, configuration.ApplicationPaths.PluginConfigurationsPath);
+            LibraryArtwork.ApplyIfMissing(library, ImmichGallery.ResolveRoot(library, direct),
+                configuration.ApplicationPaths.PluginConfigurationsPath, "Gallery");
+            RequirePublishedLibrary(library, settings.DirectLibraryName, albumsPath, settings.OutputRoot);
             long internalId;
             Guid rootId;
             var indexedRoot = long.TryParse(direct.ItemId, out internalId) ? library.GetItemById(internalId) :
@@ -158,7 +159,8 @@ namespace EmbyImmich
             if (indexedRoot == null)
                 throw new InvalidOperationException("The Direct library has no indexed root; check the library configuration and retry.");
             progress?.Invoke(new ExportProgress { Stage = "Scanning Direct catalog" });
-            await AlbumIndex.ScanAsync(library, fileSystem, albumsPath, token).ConfigureAwait(false);
+            var directRoot = await AlbumIndex.ScanAsync(library, fileSystem, albumsPath, token).ConfigureAwait(false);
+            ImmichGallery.Label(library, directRoot, "Direct");
             progress?.Invoke(new ExportProgress { Stage = "Verifying Direct catalog index", Total = catalog.Sum(album => album.Assets.Count) });
             VerifyIndex(library, users.GetUserById(owner), albumsPath, catalog, token);
             var summaries = new List<string>();
@@ -204,7 +206,7 @@ namespace EmbyImmich
             }
             WriteCatalog(albumsPath, catalog, token);
             RequireAdministrator(users, owner);
-            RequireRestrictedLibrary(users, library, settings.DirectLibraryName, albumsPath);
+            RequirePublishedLibrary(library, settings.DirectLibraryName, albumsPath, settings.OutputRoot);
             progress?.Invoke(new ExportProgress
             {
                 Stage = "Direct catalog refreshed",
@@ -371,33 +373,22 @@ namespace EmbyImmich
             return deleted;
         }
 
-        internal static void RequireRestrictedLibrary(IUserManager userManager, ILibraryManager libraryManager,
-            string configuredName = null, string albumsPath = null)
+        internal static void RequirePublishedLibrary(ILibraryManager libraryManager,
+            string configuredName = null, string albumsPath = null, string outputRoot = null)
         {
             var folders = libraryManager.GetVirtualFolders();
             var direct = folders?.SingleOrDefault(folder => !string.IsNullOrWhiteSpace(albumsPath) ?
-                folder.Locations?.Length == 1 && SamePath(folder.Locations[0], albumsPath) :
+                folder.Locations != null && folder.Locations.Any(path => SamePath(path, albumsPath)) &&
+                    (folder.Locations.Length == 1 ||
+                        (folder.Locations.Length == 2 && string.Equals(folder.Name, ImmichGallery.Name, StringComparison.OrdinalIgnoreCase) &&
+                            folder.Locations.All(path => SamePath(path, albumsPath) ||
+                                SamePath(path, ImmichGallery.PlaceholderPath(albumsPath)) ||
+                                (!string.IsNullOrWhiteSpace(outputRoot) && Path.IsPathRooted(outputRoot) &&
+                                    SamePath(path, Path.Combine(Path.GetFullPath(outputRoot), "albums")))))) :
                 string.Equals(folder.Name, configuredName ?? LibraryName, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(folder.Name, LibraryName, StringComparison.OrdinalIgnoreCase));
             if (direct == null)
                 throw new InvalidOperationException("The Direct library is not registered.");
-            var folderIds = new[] { direct.ItemId, direct.Id, direct.Guid }
-                .Where(value => !string.IsNullOrWhiteSpace(value))
-                .SelectMany(value =>
-                {
-                    Guid id;
-                    return Guid.TryParse(value, out id) ? new[] { value, id.ToString("N"), id.ToString("D") } : new[] { value };
-                }).ToArray();
-            foreach (var user in userManager.GetUserList(new UserQuery()))
-            {
-                var policy = userManager.GetUserPolicy(user);
-                if (policy == null) throw new UnauthorizedAccessException("An Emby user policy is unavailable.");
-                if (policy.IsAdministrator || policy.IsDisabled) continue;
-                var enabled = policy.EnabledFolders ?? Array.Empty<string>();
-                if (policy.EnableAllFolders || (folderIds.Length == 0 && enabled.Length != 0) ||
-                    enabled.Any(id => folderIds.Contains(id, StringComparer.OrdinalIgnoreCase)))
-                    throw new UnauthorizedAccessException("Restrict the Direct library to administrators before refreshing Direct.");
-            }
         }
 
         internal static void RequireAdministrator(IUserManager userManager, long userId)

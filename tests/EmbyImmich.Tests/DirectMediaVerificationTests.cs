@@ -19,6 +19,9 @@ namespace EmbyImmich.Tests
     {
         [Theory]
         [InlineData("missing")]
+        [InlineData("remote")]
+        [InlineData("missing-file")]
+        [InlineData("blank")]
         [InlineData("custom")]
         [InlineData("concurrent-custom")]
         public async Task DirectPhotoRefreshRegistersMissingPreviewWithoutReplacingCustomArtwork(string mode)
@@ -33,9 +36,29 @@ namespace EmbyImmich.Tests
                 File.WriteAllText(custom, "custom");
                 void SetCustom() => photo.SetImage(new ItemImageInfo { Type = ImageType.Primary, Path = custom }, 0);
                 if (mode == "custom") SetCustom();
+                if (mode == "remote" || mode == "missing-file" || mode == "blank")
+                    photo.SetImage(new ItemImageInfo { Type = ImageType.Primary, Path =
+                        mode == "remote" ? "http://localhost/preview.jpg" :
+                        mode == "missing-file" ? Path.Combine(directoryPath, "missing.jpg") : "" }, 0);
                 var options = new MediaBrowser.Model.Configuration.LibraryOptions();
-                var library = Stub<MediaBrowser.Controller.Library.ILibraryManager>.Create((method, _) =>
-                    method.Name == "GetLibraryOptions" ? options : throw new InvalidOperationException(method.Name));
+                var updates = 0;
+                Photo stored = null;
+                var library = Stub<MediaBrowser.Controller.Library.ILibraryManager>.Create((method, arguments) =>
+                {
+                    if (method.Name == "GetLibraryOptions") return options;
+                    if (method.Name == "UpdateImages")
+                    {
+                        Assert.Same(photo, arguments[0]);
+                        stored = new Photo { InternalId = photo.InternalId, ImageInfos = photo.ImageInfos };
+                        updates++;
+                        return null;
+                    }
+                    Assert.Equal("GetItemList", method.Name);
+                    var query = Assert.IsType<MediaBrowser.Controller.Entities.InternalItemsQuery>(arguments[0]);
+                    Assert.Equal(photo.InternalId, Assert.Single(query.ItemIds));
+                    Assert.False(query.GroupByPresentationUniqueKey);
+                    return new BaseItem[] { stored };
+                });
                 var saves = 0;
                 var providers = Stub<MediaBrowser.Controller.Providers.IProviderManager>.Create((method, arguments) =>
                 {
@@ -58,11 +81,58 @@ namespace EmbyImmich.Tests
                     { Stream = new MemoryStream(new byte[] { 255, 216, 255, 217 }), Format = ImageFormat.Jpg });
                 }
                 await DirectMediaVerification.CachePhotoIfMissingAsync(photo, Read, library, providers, directory, CancellationToken.None);
-                Assert.Equal(mode == "missing" ? 1 : 0, saves);
+                var preserveCustom = mode == "custom" || mode == "concurrent-custom";
+                Assert.Equal(preserveCustom ? 0 : 1, saves);
+                Assert.Equal(saves, updates);
                 Assert.Equal(mode == "custom" ? 0 : 1, reads);
                 Assert.Equal(originalPath, photo.Path);
                 Assert.True(File.Exists(photo.GetImageInfo(ImageType.Primary, 0).Path));
-                if (mode != "missing") Assert.Equal(custom, photo.GetImageInfo(ImageType.Primary, 0).Path);
+                if (preserveCustom) Assert.Equal(custom, photo.GetImageInfo(ImageType.Primary, 0).Path);
+            }
+            finally { Directory.Delete(directoryPath, true); }
+        }
+
+        [Theory]
+        [InlineData("not-cached")]
+        [InlineData("not-persisted")]
+        [InlineData("persisted-remote")]
+        public async Task PhotoCachingRejectsMissingLocalCacheOrPersistedMetadata(string failure)
+        {
+            var directoryPath = Path.Combine(Environment.CurrentDirectory, ".photo-cache-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directoryPath);
+            try
+            {
+                var photo = new Photo { InternalId = 123 };
+                var cache = Path.Combine(directoryPath, "cached.jpg");
+                File.WriteAllBytes(cache, new byte[] { 255, 216, 255, 217 });
+                var providers = Stub<MediaBrowser.Controller.Providers.IProviderManager>.Create((method, _) =>
+                {
+                    Assert.Equal("SaveImage", method.Name);
+                    if (failure != "not-cached")
+                        photo.SetImage(new ItemImageInfo { Type = ImageType.Primary, Path = cache }, 0);
+                    return Task.CompletedTask;
+                });
+                var library = Stub<MediaBrowser.Controller.Library.ILibraryManager>.Create((method, _) =>
+                {
+                    if (method.Name == "GetLibraryOptions") return new MediaBrowser.Model.Configuration.LibraryOptions();
+                    if (method.Name == "UpdateImages") return null;
+                    Assert.Equal("GetItemList", method.Name);
+                    return failure == "not-persisted" ? Array.Empty<BaseItem>() : new BaseItem[]
+                    {
+                        new Photo { InternalId = photo.InternalId, ImageInfos = new[]
+                        {
+                            new ItemImageInfo { Type = ImageType.Primary, Path = "http://localhost/preview.jpg" }
+                        } }
+                    };
+                });
+                var directory = new MediaBrowser.Controller.Providers.DirectoryService(
+                    Stub<MediaBrowser.Model.IO.IFileSystem>.Create((_, __) => null));
+                var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                    DirectMediaVerification.CachePhotoIfMissingAsync(photo,
+                        () => Task.FromResult(new MediaBrowser.Controller.Providers.DynamicImageResponse
+                        { Stream = new MemoryStream(new byte[] { 255, 216, 255, 217 }), Format = ImageFormat.Jpg }),
+                        library, providers, directory, CancellationToken.None));
+                Assert.Contains(failure == "not-cached" ? "did not cache" : "did not persist", error.Message);
             }
             finally { Directory.Delete(directoryPath, true); }
         }

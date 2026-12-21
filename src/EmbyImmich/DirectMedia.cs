@@ -131,7 +131,7 @@ namespace EmbyImmich
                 throw new UnauthorizedAccessException("Direct media handoff is available only to actual loopback server connections.");
             var owner = DirectMediaReferences.Validate(settings, request.AlbumId, request.AssetId, request.Reference);
             DirectCatalog.RequireAdministrator(users, owner);
-            DirectCatalog.RequireRestrictedLibrary(users, library, settings.DirectLibraryName, albumsRoot);
+            DirectCatalog.RequirePublishedLibrary(library, settings.DirectLibraryName, albumsRoot, settings.OutputRoot);
             return owner;
         }
 
@@ -188,9 +188,15 @@ namespace EmbyImmich
                     case ".mov": return "video/quicktime";
                     case ".webm": return "video/webm";
                     case ".mkv": return "video/x-matroska";
+                    case ".avi": return "video/x-msvideo";
                 }
             }
-            throw new InvalidDataException("This format is not supported by the Direct catalog.");
+            var safeExtension = extension.Length > 1 && extension.Length <= 12 &&
+                extension.Substring(1).All(character => character >= 'a' && character <= 'z' || character >= '0' && character <= '9')
+                ? extension : "(unknown extension)";
+            var safeType = asset.Type == "IMAGE" || asset.Type == "VIDEO" ? asset.Type : "unknown type";
+            throw new InvalidDataException("This format is not supported by the Direct catalog: " +
+                safeType + " " + safeExtension + ". No filename is included.");
         }
 
         private static ImmichClient CreateClient(ImmichConfiguration settings) =>

@@ -1,0 +1,15 @@
+# Personal Immich account preparation
+
+**Personal account linking, browsing and personal Export are unavailable.** The deferred admin controls, user page and personal-account API have been removed. Existing settings, keys and prepared directories remain unless explicitly reset. Emby identity, per-user library permissions, playback, images, refresh and cache isolation still require live-server verification. Separate directories do not make a library private. Emby may serve cached artwork without sign-in to anyone who can reach the server.
+
+Administrator-published Direct and Export libraries are shared libraries governed by normal Emby library permissions. Future user-published libraries must instead be owner-only unless the owner explicitly grants access to named Emby users. Default all-library access must not grant access to personal libraries. Explicit sharing must be enforced consistently for browsing, playback, images and background refresh, and revoked grants must stop future access. These are requirements, not implemented sharing controls; personal publishing stays disabled until isolation can be verified.
+
+The following describes the retained preparation from earlier test builds, not functionality available in this build. Previously, administrators could select eligible users and configure a personal base directory, and users could link a read-only key.
+
+Previously, administrators could choose a dedicated, writable personal base directory on the Emby server, separate from the shared Export directory. Users could not choose or create filesystem paths.
+
+Previously, eligible users could use **My Immich Photos** to test, connect, replace or disconnect their own Immich key. The connection test checked album-list access only. Saved keys remain in the Emby server's configuration directory; anyone with filesystem access to that directory or its backups can read them. Protect both.
+
+Earlier account connections could prepare user-named directories with ownership markers for future use. Names use a sanitized initial username and stable Emby user ID; renaming the user does not rename the registered directory. Existing unregistered directories are never adopted or deleted. The directories themselves are not exposed as personal libraries.
+
+Previously, disconnecting a key or changing the base left existing directories and files intact. Both library reset and factory reset clear the selected personal base and remove verified empty prepared directories, while retaining nonempty directories and their ownership registrations. Factory reset clears account settings and keys; directory registrations are retained separately, without keys or policy. A missing or changed marker prevents cleanup but does not block clearing account settings: the reset reports that directory as retained. Existing files are never adopted or erased to force reset. Permission failures and malformed ownership records fail explicitly. A failed operation may have removed some directories; inspect the reported partial result before retrying. Neither reset enables personal features.

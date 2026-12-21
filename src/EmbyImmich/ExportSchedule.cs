@@ -40,6 +40,12 @@ namespace EmbyImmich
                 return false;
             }
             if (config.ExportScheduleNextAt > now) return false;
+            if (!ImageRisk.IsAcknowledged(config))
+            {
+                const string message = "Scheduled Export is waiting for an administrator to acknowledge cached-image exposure.";
+                if (config.ExportScheduleMessage != message) update(config.ExportScheduleNextAt, message);
+                return false;
+            }
             if (blocked)
             {
                 update(config.ExportScheduleNextAt, "Scheduled Export deferred: another operation is running.");

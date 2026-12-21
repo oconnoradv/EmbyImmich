@@ -5,10 +5,14 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 using Xunit;
 
 namespace EmbyImmich.Tests
@@ -655,6 +659,150 @@ namespace EmbyImmich.Tests
         }
 
         [Fact]
+        public async Task MissingManifestIsCreatedOnRefreshWithoutAdoptingUnmanagedFiles()
+        {
+            using var fixture = new Fixture();
+            fixture.Assets[Image] = "remote";
+            var existing = fixture.ImagePath(Image);
+            Directory.CreateDirectory(Path.GetDirectoryName(existing));
+            File.WriteAllText(existing, "unmanaged");
+            Assert.False(fixture.Managed.IsInitialized);
+            fixture.Managed.EnsureInitialized();
+            Assert.True(fixture.Managed.IsInitialized);
+            var manifest = File.ReadAllText(Path.Combine(fixture.Root, ".embyimmich-manifest.json"));
+            fixture.Managed.EnsureInitialized();
+            Assert.Equal(manifest, File.ReadAllText(Path.Combine(fixture.Root, ".embyimmich-manifest.json")));
+            Assert.Equal(1, (await fixture.Apply()).Conflicts);
+            Assert.Empty(fixture.ReadManifest().Files);
+            Assert.Equal("unmanaged", File.ReadAllText(existing));
+        }
+
+        [Fact]
+        public async Task CorruptManifestIsNotRecreated()
+        {
+            using var fixture = new Fixture();
+            var path = Path.Combine(fixture.Root, ".embyimmich-manifest.json");
+            File.WriteAllText(path, "corrupt");
+            fixture.Managed.EnsureInitialized();
+            await Assert.ThrowsAsync<JsonException>(() => fixture.Preview());
+            Assert.Equal("corrupt", File.ReadAllText(path));
+        }
+
+        [Fact]
+        public void DirectoryAtManifestPathIsNotMistakenForMissingFile()
+        {
+            using var fixture = new Fixture();
+            var path = Path.Combine(fixture.Root, ".embyimmich-manifest.json");
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "keep.txt"), "unmanaged");
+            Assert.Throws<InvalidDataException>(() => fixture.Managed.EnsureInitialized());
+            Assert.Equal("unmanaged", File.ReadAllText(Path.Combine(path, "keep.txt")));
+        }
+
+        [WindowsFilesystemFact]
+        public async Task UnreadableManifestReportsPermissionsAndIsNotRecreated()
+        {
+            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+            using var fixture = new Fixture();
+            fixture.Managed.EnsureInitialized();
+            var path = new FileInfo(Path.Combine(fixture.Root, ".embyimmich-manifest.json"));
+            var contents = File.ReadAllBytes(path.FullName);
+            var denied = path.GetAccessControl();
+            using var identity = WindowsIdentity.GetCurrent();
+            var rule = new FileSystemAccessRule(identity.User, FileSystemRights.ReadData, AccessControlType.Deny);
+            denied.AddAccessRule(rule);
+            try
+            {
+                path.SetAccessControl(denied);
+                fixture.Managed.EnsureInitialized();
+                var error = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => fixture.Preview());
+                Assert.Contains("Cannot read", error.Message);
+                Assert.Contains("Emby service account", error.Message);
+                Assert.IsType<UnauthorizedAccessException>(error.InnerException);
+            }
+            finally
+            {
+                denied.RemoveAccessRuleSpecific(rule);
+                path.SetAccessControl(denied);
+            }
+            Assert.Equal(contents, File.ReadAllBytes(path.FullName));
+        }
+
+        [WindowsFilesystemFact]
+        public void UnwritableDestinationDoesNotPretendManifestWasCreated()
+        {
+            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+            using var fixture = new Fixture();
+            var unmanaged = Path.Combine(fixture.Root, "keep.txt");
+            File.WriteAllText(unmanaged, "unmanaged");
+            var directory = new DirectoryInfo(fixture.Root);
+            var denied = directory.GetAccessControl();
+            using var identity = WindowsIdentity.GetCurrent();
+            var rule = new FileSystemAccessRule(identity.User, FileSystemRights.CreateFiles, AccessControlType.Deny);
+            denied.AddAccessRule(rule);
+            try
+            {
+                directory.SetAccessControl(denied);
+                var error = Assert.Throws<UnauthorizedAccessException>(() => fixture.Managed.EnsureInitialized());
+                Assert.Contains("Cannot create", error.Message);
+                Assert.IsType<UnauthorizedAccessException>(error.InnerException);
+                Assert.False(File.Exists(Path.Combine(fixture.Root, ".embyimmich-manifest.json")));
+            }
+            finally
+            {
+                denied.RemoveAccessRuleSpecific(rule);
+                directory.SetAccessControl(denied);
+            }
+            fixture.Managed.EnsureInitialized();
+            Assert.True(fixture.Managed.IsInitialized);
+            Assert.Equal("unmanaged", File.ReadAllText(unmanaged));
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task ResetThenRefreshRetainsManifestAndPreservesUnmanagedFiles(bool factoryReset, bool dropContents)
+        {
+            using var fixture = new Fixture();
+            fixture.Assets[Image] = "photo";
+            fixture.Managed.EnsureInitialized();
+            await fixture.Apply();
+            var manifestPath = Path.Combine(fixture.Root, ".embyimmich-manifest.json");
+            var originalManifest = File.ReadAllText(manifestPath);
+            var unmanaged = Path.Combine(fixture.Root, "keep.txt");
+            File.WriteAllText(unmanaged, "unmanaged");
+            var folders = new List<VirtualFolderInfo>
+            {
+                new VirtualFolderInfo { ItemId = "7", Locations = new[] { Path.Combine(fixture.Root, "albums") } }
+            };
+            var library = Stub<ILibraryManager>.Create((method, args) =>
+            {
+                if (method.Name == "GetVirtualFolders") return folders;
+                if (method.Name == "RemoveVirtualFolder") { folders.Clear(); return null; }
+                if (method.Name == "GetItemList") return Array.Empty<MediaBrowser.Controller.Entities.BaseItem>();
+                throw new InvalidOperationException(method.Name);
+            });
+            var libraries = new CreatedLibraries(Path.Combine(fixture.Root, "libraries.json"));
+            libraries.Record("Export", folders[0], folders[0].Locations[0]);
+            var settings = new SettingsStore(Path.Combine(fixture.Root, "settings.json"));
+            var config = new ImmichConfiguration { ServerUrl = "https://immich.example", ApiKey = "secret",
+                OutputRoot = fixture.Root, AlbumIds = Album.ToString() };
+            settings.Save(config);
+            await SetupService.CompleteCleanupAsync(() => libraries.ResetAsync(library, dropContents, Token),
+                outcome => { if (!factoryReset) SetupService.ClearLibrarySelections(config); });
+            if (factoryReset) settings.Reset();
+            Assert.True(File.Exists(manifestPath));
+            if (!dropContents) Assert.Equal(originalManifest, File.ReadAllText(manifestPath));
+            Assert.Equal(dropContents, fixture.ReadManifest().Files.Count == 0);
+            fixture.Managed.EnsureInitialized();
+            Assert.Equal(dropContents ? 1 : 0, (await fixture.Apply()).Added);
+            Assert.Equal("photo", File.ReadAllText(fixture.ImagePath(Image)));
+            Assert.Equal("unmanaged", File.ReadAllText(unmanaged));
+        }
+
+        [Fact]
         public async Task FreshExportsKeepPhotoAndVideoTogetherInOneAlbumDirectory()
         {
             using (var fixture = new Fixture())
@@ -1130,6 +1278,15 @@ namespace EmbyImmich.Tests
             {
                 if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("EMBY_IMMICH_TEST_FFMPEG")))
                     Skip = "Set EMBY_IMMICH_TEST_FFMPEG to run the portable ffmpeg smoke tests.";
+            }
+
+        }
+
+        private sealed class WindowsFilesystemFactAttribute : FactAttribute
+        {
+            public WindowsFilesystemFactAttribute()
+            {
+                if (!OperatingSystem.IsWindows()) Skip = "Requires Windows filesystem access-control support.";
             }
         }
     }

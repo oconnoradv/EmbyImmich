@@ -81,6 +81,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         var baseError = '', albumError = '', errorField = '', redactionKey = '';
         var pollGeneration = 0, lastParameterFailure = null;
         var settingsLocked = true, lockKnown = false, lockPending = false, lockError = false, lockGeneration = 0;
+        var imageRiskAcknowledged = false;
         var resetLibrariesOnly = false;
         var deletingAlbum = null;
         var buildVersion = 'unknown', reportUrl = null, reportOpener = null, reportPack = null, reportDraft = null;
@@ -300,7 +301,6 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                 ServerUrl: node('.serverUrl').value.trim(), AllowInsecureHttp: node('.allowHttp').checked,
                 OutputRoot: node('.outputRoot').value.trim(), ExportPhotos: node('.exportPhotos').checked,
                 ExportVideos: node('.exportVideos').checked, DisableAdminPreview: true,
-                ExportLibraryName: node('.exportLibraryName').value.trim(), DirectLibraryName: node('.directLibraryName').value.trim(),
                 NormalizeExportVideos: node('.normalizeExportVideos').checked,
                 EnableNativeDirect: !!node('.directAlbumIds').value.trim(), ShowSetupTools: node('.showSetupTools').checked,
                 EmbyPublicUrl: node('.embyPublicUrl').value.trim(), AlbumIds: node('.albumIds').value.trim(),
@@ -341,6 +341,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             if (!selected) return 'neutral';
             if (!item || item.State === 'Idle') return 'warning';
             if (item.State === 'Failed' || item.Error && item.State !== 'Interrupted') return 'error';
+            if (item.State === 'Partial' && item.SkippedConversionsByAdmin === true && !item.Conflicts) return 'success';
             if (item.State === 'Interrupted' || item.State === 'Warning' || item.State === 'Partial' ||
                 item.State === 'AwaitingApproval' || item.Conflicts) return 'warning';
             return active(item) ? 'running' : item.State === 'Completed' ? 'success' : 'warning';
@@ -375,7 +376,8 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                     item && item.Origin ? 'Started by: ' + item.Origin : '',
                     active(item) ? 'In progress since ' + formatTime(item.StartedAt) : '',
                     item && item.Conflicts ? item.Conflicts + ' conflicts retained.' : '',
-                    item && item.PendingConversions ? item.PendingConversions + ' videos need conversion review.' : '', item && item.Error || '',
+                    item && item.PendingConversions ? item.PendingConversions + (item.SkippedConversionsByAdmin ?
+                        ' videos skipped at administrator request; review remains available.' : ' videos need conversion review.') : '', item && item.Error || '',
                     item && item.MediaVerification || '',
                     scheduleFailed ? job.ExportScheduleMessage : ''].filter(Boolean).join('\n');
                 if (node(mode[1] + ' span').textContent !== modeDetails) node(mode[1] + ' span').textContent = modeDetails;
@@ -423,7 +425,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                 target.dataset.label = label;
                 if (!complete && action) {
                     var button = document.createElement('button');
-                    button.type = 'button'; button.className = 'raised'; button.textContent = action.label;
+                    button.type = 'button'; button.className = 'raised button-submit'; button.textContent = action.label;
                     button.addEventListener('click', action.run);
                     target.appendChild(button);
                 }
@@ -440,19 +442,35 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             ['.baseFields', '.advancedFields', '.albumFields', '.scheduleFields'].forEach(function (selector) {
                 node(selector).disabled = !!editBlocked;
             });
+            node('.albumFields').hidden = !imageRiskAcknowledged;
+            node('.albumFields').disabled = !!editBlocked || !imageRiskAcknowledged;
+            node('.chooseAlbumsLocked').hidden = imageRiskAcknowledged;
             node('.settingsUnlock').checked = lockKnown && !settingsLocked;
             node('.settingsUnlock').disabled = !!blocked || !lockKnown || lockPending;
             var lockText = lockError ? 'Cannot read settings lock. Retrying; settings remain protected.' :
                 !lockKnown ? 'Checking settings lock...' : settingsLocked ? 'Locked' : 'Unlocked';
             if (node('.lockStatus').textContent !== lockText) node('.lockStatus').textContent = lockText;
-            ['.saveSettings', '.saveAlbums', '.saveSchedule', '.resetSettings', '.resetLibraries', '.applyLibraryNames',
+            ['.saveSettings', '.saveAlbums', '.saveSchedule', '.resetSettings', '.resetLibraries',
                 '.testConnection', '.testPermissions', '.browseAlbums', '.resetVerification', '.dropResetContents'].forEach(function (selector) {
                 node(selector).disabled = !!editBlocked;
             });
+            node('.saveAlbums').disabled = !!editBlocked || !imageRiskAcknowledged;
             ['.exportAlbums', '.refreshDirect'].forEach(function (selector) {
-                node(selector).disabled = !!blocked;
+                node(selector).disabled = !!blocked || !imageRiskAcknowledged;
             });
-            node('.refreshBoth').disabled = !!blocked || unsaved() || !bothEligible();
+            var exportRootMissing = !hasExportRoot();
+            node('.exportAlbums').hidden = exportRootMissing;
+            node('.exportAlbums').disabled = !!blocked || !imageRiskAcknowledged || exportRootMissing;
+            node('.refreshBoth').hidden = exportRootMissing;
+            node('.exportSetupNotice').hidden = !exportRootMissing;
+            node('.refreshBoth').disabled = !!blocked || !imageRiskAcknowledged || unsaved() || !bothEligible();
+            node('.imageRiskSummary').textContent = imageRiskAcknowledged ?
+                'Emby cached-image exposure (acknowledged)' : 'Important: Emby cached-image exposure';
+            node('.confirmImageRisk').disabled = !!blocked || imageRiskAcknowledged;
+            node('.acknowledgeImageRisk').disabled = !!blocked || imageRiskAcknowledged || !node('.confirmImageRisk').checked;
+            node('.imageRiskStatus').textContent = imageRiskAcknowledged ?
+                'Acknowledged. This does not secure Emby image endpoints.' :
+                'An administrator must acknowledge this exposure before selecting albums or starting manual or scheduled refresh.';
             node('.confirmReset').disabled = !!editBlocked || !node('.resetVerification').checked;
             node('.cancelRefresh').hidden = !active(job);
             node('.cancelRefresh').disabled = !!busy || !statusKnown || !job || (job.State !== 'Running' && job.State !== 'AwaitingApproval');
@@ -489,12 +507,12 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             var selectionText = ids(node('.albumIds').value).length + ' Export / ' + ids(node('.directAlbumIds').value).length + ' Direct selected.';
             if (node('.selectionSummary').textContent !== selectionText) node('.selectionSummary').textContent = selectionText;
             var parametersReady = setup && setup.ConnectionVerified;
-            var baseChanged = !!saved && (['ServerUrl', 'AllowInsecureHttp', 'OutputRoot', 'ExportPhotos', 'ExportVideos', 'NormalizeExportVideos', 'EmbyPublicUrl', 'ExportLibraryName', 'DirectLibraryName']
+            var baseChanged = !!saved && (['ServerUrl', 'AllowInsecureHttp', 'OutputRoot', 'ExportPhotos', 'ExportVideos', 'NormalizeExportVideos', 'EmbyPublicUrl']
                 .some(function (key) { return values()[key] !== saved[key]; }) || !!node('.apiKey').value);
             node('.baseSetup').dataset.level = baseError ? 'error' : parametersReady && !baseChanged ? 'success' : 'warning';
             node('.baseSetup').dataset.complete = String(!!(parametersReady && !baseChanged && !baseError));
             node('.baseSummary').textContent = baseError || (baseChanged ? 'Unsaved setup parameters.' : parametersReady ? 'Setup parameters verified.' : 'Setup checks required.');
-            ['.serverUrl', '.apiKey', '.outputRoot', '.embyPublicUrl', '.exportLibraryName', '.directLibraryName'].forEach(function (selector) {
+            ['.serverUrl', '.apiKey', '.outputRoot', '.embyPublicUrl'].forEach(function (selector) {
                 node(selector).setAttribute('aria-invalid', String(!!baseError && selector === errorField));
             });
             node('.checklistHint').textContent = setup && setup.Complete && !changed ? 'Setup complete.' : 'Save changes to run connection and permission checks. Refresh each selected channel to finish.';
@@ -529,9 +547,12 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             });
             renderModes();
         }
+        function hasExportRoot() {
+            return !!(saved && (saved.OutputRoot || '').trim());
+        }
         function bothEligible() {
             if (!saved || !setup || !setup.ConnectionVerified || !setup.PermissionsVerified ||
-                !saved.OutputRoot || (!saved.ExportPhotos && !saved.ExportVideos)) return false;
+                !hasExportRoot() || (!saved.ExportPhotos && !saved.ExportVideos)) return false;
             var disabled = ids(saved.DisabledAlbumIds).map(function (id) { return id.toLowerCase(); });
             return [saved.AlbumIds, saved.DirectAlbumIds].every(function (selection) {
                 return ids(selection).some(function (id) { return disabled.indexOf(id.toLowerCase()) === -1; });
@@ -554,10 +575,14 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             return requestJson({ type:'GET', url:ApiClient.getUrl('EmbyImmich/Setup') }).then(function (response) {
                 if (!current(value) || generation !== setupGeneration) return;
                 setup = response;
+                var legacyNames = Array.isArray(response.LegacyLibraryNames) ? response.LegacyLibraryNames : [];
+                node('.legacyLibraries').hidden = legacyNames.length === 0;
+                node('.legacyLibraryNames').textContent = legacyNames.join(', ');
                 node('.setupState').textContent = response.Message || (response.Complete ? 'Setup verified.' : 'Setup is not complete.');
                 if (!initialized && saved) {
                     node('.baseSetup').open = !response.ConnectionVerified || !!baseError;
-                    node('.albumsSection').open = !(ids(saved.AlbumIds).length || ids(saved.DirectAlbumIds).length) || !!albumError;
+                    node('.albumsSection').open = !imageRiskAcknowledged ||
+                        !(ids(saved.AlbumIds).length || ids(saved.DirectAlbumIds).length) || !!albumError;
                     initialized = true;
                 } else if (response.ConnectionVerified && !baseError && !unsaved()) node('.baseSetup').open = false;
                 update();
@@ -607,8 +632,8 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                 if (status.Id !== lastParameterFailure && status.Error && status.SetupField) {
                     lastParameterFailure = status.Id;
                     baseError = status.Error;
-                    errorField = { ServerUrl:'.serverUrl', ApiKey:'.apiKey', OutputRoot:'.outputRoot', EmbyPublicUrl:'.embyPublicUrl',
-                        ExportLibraryName:'.exportLibraryName', DirectLibraryName:'.directLibraryName' }[status.SetupField] || '';
+                    errorField = { ServerUrl:'.serverUrl', ApiKey:'.apiKey', OutputRoot:'.outputRoot',
+                        EmbyPublicUrl:'.embyPublicUrl' }[status.SetupField] || '';
                     node('.baseSetup').open = true;
                 }
                 update();
@@ -643,7 +668,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                         direct.some(function (x) { return x.toLowerCase() === id; }) ? 'Direct' : '',
                         disabled.indexOf(id) !== -1 ? 'Disabled' : ''].filter(Boolean).join(' + ');
                 row.appendChild(text);
-                var button = document.createElement('button'); button.type = 'button'; button.className = 'raised'; button.textContent = 'Disable';
+                var button = document.createElement('button'); button.type = 'button'; button.className = 'raised button-submit'; button.textContent = 'Disable';
                 button.setAttribute('aria-label', 'Disable ' + (knownAlbums[id] ? knownAlbums[id].Name : 'album'));
                 button.classList.add('disableAlbum'); button.dataset.inactive = String(disabled.indexOf(id) !== -1);
                 button.disabled = disabled.indexOf(id) !== -1 || busy || running();
@@ -657,7 +682,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                     node('.albumSearch').focus();
                 });
                 row.appendChild(button);
-                var remove = document.createElement('button'); remove.type = 'button'; remove.className = 'raised deleteAlbum'; remove.textContent = 'Delete';
+                var remove = document.createElement('button'); remove.type = 'button'; remove.className = 'raised button-submit deleteAlbum'; remove.textContent = 'Delete';
                 remove.setAttribute('aria-label', 'Delete ' + (knownAlbums[id] ? knownAlbums[id].Name : 'album'));
                 remove.disabled = busy || !statusKnown || running() || unsaved();
                 remove.addEventListener('click', function () {
@@ -741,8 +766,6 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         this.applySettings = function (config) {
             node('.serverUrl').value = config.ServerUrl || ''; node('.apiKey').value = '';
             node('.allowHttp').checked = !!config.AllowInsecureHttp; node('.outputRoot').value = config.OutputRoot || '';
-            node('.exportLibraryName').value = config.ExportLibraryName || 'Immich exports';
-            node('.directLibraryName').value = config.DirectLibraryName || 'Immich direct';
             node('.exportPhotos').checked = config.ExportPhotos !== false; node('.exportVideos').checked = config.ExportVideos !== false;
             node('.normalizeExportVideos').checked = config.NormalizeExportVideos !== false;
             node('.showSetupTools').checked = !!config.ShowSetupTools; node('.embyPublicUrl').value = config.EmbyPublicUrl || '';
@@ -754,6 +777,13 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             instance.setSaved(config); sync();
         };
         this.setSaved = function (config) {
+            var firstLoad = !saved;
+            imageRiskAcknowledged = config.ImageRiskAcknowledged === true;
+            node('.confirmImageRisk').checked = imageRiskAcknowledged;
+            if (firstLoad) {
+                node('.acknowledgedImageRisk').open = !imageRiskAcknowledged;
+                if (!imageRiskAcknowledged) node('.albumsSection').open = true;
+            }
             if (!saved || saved.ServerUrl !== (config.ServerUrl || '') || node('.apiKey').value) {
                 knownAlbums = {}; node('.albums').textContent = '';
             }
@@ -767,7 +797,6 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             saved = {
                 ServerUrl:config.ServerUrl || '', AllowInsecureHttp:!!config.AllowInsecureHttp, OutputRoot:config.OutputRoot || '',
                 ExportPhotos:config.ExportPhotos !== false, ExportVideos:config.ExportVideos !== false, DisableAdminPreview:true,
-                ExportLibraryName:config.ExportLibraryName || 'Immich exports', DirectLibraryName:config.DirectLibraryName || 'Immich direct',
                 NormalizeExportVideos:config.NormalizeExportVideos !== false,
                 EnableNativeDirect:!!config.DirectAlbumIds, ShowSetupTools:!!config.ShowSetupTools, EmbyPublicUrl:config.EmbyPublicUrl || '',
                 AlbumIds:config.AlbumIds || '', DirectAlbumIds:config.DirectAlbumIds || '', ExportRefreshInterval:config.ExportRefreshInterval || 'Disabled',
@@ -801,11 +830,28 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                 }).catch(function (error) { if (current(value)) return fail(error, 'Could not load available albums', 'albums'); });
             });
         }
+        view.querySelectorAll('.fieldNote').forEach(function (note) {
+            var summary = note.querySelector('summary');
+            var body = note.querySelector('.fieldNoteBody');
+            var close = document.createElement('button');
+            close.type = 'button'; close.className = 'raised button-submit closeFieldNote'; close.textContent = 'Close';
+            body.appendChild(close);
+            close.addEventListener('click', function () { note.open = false; summary.focus(); });
+            note.addEventListener('keydown', function (event) {
+                if (event.key === 'Escape' && note.open) {
+                    event.preventDefault(); event.stopPropagation(); note.open = false; summary.focus();
+                }
+            });
+        });
         view.querySelectorAll('.guidanceLink').forEach(function (link) {
             var dialog = node(link.getAttribute('href'));
             link.addEventListener('click', function (event) {
                 event.preventDefault(); event.stopPropagation();
-                if (!dialog.open) { link.focus(); dialog.showModal(); }
+                if (!dialog.open) {
+                    link.focus(); dialog.showModal();
+                    dialog.querySelector('h2').focus();
+                    dialog.scrollTop = 0;
+                }
             });
             dialog.querySelector('.closeGuidance').addEventListener('click', function () { dialog.close(); });
             dialog.addEventListener('close', function () { if (visible) link.focus(); });
@@ -881,6 +927,31 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         });
         node('form').addEventListener('input', update);
         node('form').addEventListener('change', update);
+        function browseServerDirectory(selector, instruction) {
+            if (busy || !statusKnown || running() || !lockKnown || settingsLocked || lockPending) return;
+            if (typeof require !== 'function') { message('Emby folder browsing is unavailable. Enter the server path manually.', 'warning'); return; }
+            var value = epoch;
+            require(['directorybrowser'], function (DirectoryBrowser) {
+                if (!current(value) || busy || !statusKnown || running() || !lockKnown || settingsLocked || lockPending) return;
+                try {
+                    var picker = new DirectoryBrowser();
+                    picker.show({
+                        header:'Select an Emby server directory',
+                        instruction:instruction,
+                        validateWriteable:true,
+                        callback:function (path) {
+                            picker.close();
+                            if (!path || !current(value) || busy || !statusKnown || running() || !lockKnown || settingsLocked || lockPending) return;
+                            node(selector).value = path;
+                            node(selector).dispatchEvent(new Event('input', { bubbles:true }));
+                        }
+                    });
+                } catch (error) { message('Emby folder browsing is unavailable. Enter the server path manually.', 'warning'); }
+            }, function () { if (current(value)) message('Emby folder browsing is unavailable. Enter the server path manually.', 'warning'); });
+        }
+        node('.browseOutputRoot').addEventListener('click', function () {
+            browseServerDirectory('.outputRoot', 'Choose an existing, empty directory dedicated to EmbyImmich Export.');
+        });
         node('.albumSearch').addEventListener('input', applyFilter);
         node('form').addEventListener('submit', function (event) {
             event.preventDefault();
@@ -907,8 +978,6 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                     if (!current(value)) return;
                     return fail(error, 'Could not save settings', 'base',
                         !node('.serverUrl').validity.valid ? '.serverUrl' :
-                            !node('.exportLibraryName').validity.valid ? '.exportLibraryName' :
-                            !node('.directLibraryName').validity.valid ? '.directLibraryName' :
                             error && (error.status === 401 || error.status === 403) ? '.apiKey' : '')
                         .then(function () {
                             return requestJson({ type:'GET', url:ApiClient.getUrl('EmbyImmich/Settings') }).then(function (response) {
@@ -923,17 +992,36 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         });
         node('.testConnection').addEventListener('click', checkConnection);
         node('.testPermissions').addEventListener('click', checkPermissions);
-        node('.applyLibraryNames').addEventListener('click', function () {
-            if (busy || !statusKnown || running() || !lockKnown || settingsLocked || lockPending) return;
-            if (unsaved()) { message('Save settings before applying saved library names.', 'warning'); return; }
+        node('.confirmImageRisk').addEventListener('change', update);
+        node('.chooseAlbumsLocked').addEventListener('click', function () {
+            if (imageRiskAcknowledged) return;
+            node('.imageRiskRequiredDialog').showModal();
+            node('.reviewImageRisk').focus();
+        });
+        node('.reviewImageRisk').addEventListener('click', function () {
+            node('.imageRiskRequiredDialog').close();
+            node('.albumsSection').open = true;
+            node('.acknowledgedImageRisk').open = true;
+            node('.imageRiskSummary').focus();
+        });
+        node('.closeImageRiskRequired').addEventListener('click', function () {
+            node('.imageRiskRequiredDialog').close();
+            node('.chooseAlbumsLocked').focus();
+        });
+        node('.acknowledgeImageRisk').addEventListener('click', function () {
+            if (busy || !statusKnown || running() || imageRiskAcknowledged || !node('.confirmImageRisk').checked) return;
             var value = epoch; busy = true; update();
-            requestJson({ type:'POST', url:ApiClient.getUrl('EmbyImmich/Libraries/Names/Apply') }).then(function (response) {
-                if (current(value)) message(response.Message);
+            requestJson({ type:'POST', contentType:'application/json', url:ApiClient.getUrl('EmbyImmich/ImageRisk/Acknowledge'),
+                data:JSON.stringify({ Understood:true }) }).then(function (response) {
+                if (!current(value)) return;
+                if (!response || response.ImageRiskAcknowledged !== true) throw new Error('Acknowledgment was not saved.');
+                imageRiskAcknowledged = true;
+                node('.confirmImageRisk').checked = true;
+                node('.acknowledgedImageRisk').open = false;
+                node('.imageRiskSummary').focus();
             }).catch(function (error) {
-                if (current(value)) return fail(error, 'Could not apply saved library names', 'base');
-            }).then(function () {
-                if (current(value)) { busy = false; lockKnown = false; update(); poll(value); }
-            });
+                if (current(value)) return fail(error, 'Could not save the image exposure acknowledgment');
+            }).then(function () { if (current(value)) { busy = false; update(); } });
         });
         node('.settingsUnlock').addEventListener('input', function () {
             if (busy || !statusKnown || running() || !lockKnown || lockPending) { update(); return; }
@@ -959,8 +1047,12 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             }).then(function () { if (current(value)) { busy = false; update(); } loading.hide(); });
         });
         function start(operation) {
+            if (!imageRiskAcknowledged) { message('Acknowledge the cached-image exposure before refreshing.', 'warning'); return; }
             if (unsaved()) { message('Save settings before refreshing.', 'warning'); return; }
             if (busy || !statusKnown || running()) return;
+            if (operation !== 'Direct' && !hasExportRoot()) {
+                message(node('.exportSetupNotice').textContent, 'warning'); return;
+            }
             if (operation === 'Both' && !bothEligible()) {
                 message('Save and verify setup, select albums for both channels and enable Export media first.', 'warning'); return;
             }
@@ -1028,10 +1120,10 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             resetLibrariesOnly = preserve;
             node('#immichResetTitle').textContent = preserve ? 'Verify Reset Immich Libraries' : 'Verify Factory Reset';
             node('.resetDescription').textContent = preserve ?
-                'This removes only proven plugin-created Immich libraries in Emby. Settings remain unchanged unless you select managed content deletion below. Scheduled Export pauses until all selected libraries pass a manual refresh. Unrelated libraries and Immich originals are never changed.' :
+                'This removes proven plugin-created Immich libraries and their unshared indexed items in Emby. Library, album and directory selections are cleared in the plugin. The server connection, keys and personal eligibility are preserved; scheduling is disabled. Unrelated libraries and Immich originals are never changed.' :
                 'This clears plugin settings and removes proven plugin-created Immich libraries in Emby only. Unrelated libraries and Immich originals are never changed.';
             node('.resetAcknowledgment').textContent = preserve ?
-                'I authorize removing plugin-created Emby libraries and, only if selected above, managed content and corresponding saved album selections.' :
+                'I authorize removing plugin-created Emby libraries and clearing library, album and directory selections. Local media is deleted only if selected above.' :
                 'I understand and authorize resetting plugin settings and plugin-created Emby libraries, including local contents only if selected above.';
             node('.confirmReset').textContent = preserve ? 'Reset Immich Libraries' : 'Run Factory Reset';
             node('.resetVerification').checked = false; node('.dropResetContents').checked = false;
@@ -1104,10 +1196,17 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                         });
                     });
             })
-                .then(function () { if (current(value)) { busy = false; update(); poll(value); } loading.hide(); });
+                .then(function () {
+                    if (current(value)) {
+                        busy = false; update(); poll(value);
+                    }
+                    loading.hide();
+                });
         });
         this.onLoad = function () {
             visible = true; epoch++; saved = null; setup = null; job = null; busy = false; statusKnown = false;
+            node('.legacyLibraries').hidden = true; node('.legacyLibraryNames').textContent = '';
+            imageRiskAcknowledged = false; node('.confirmImageRisk').checked = false;
             reportPaused = false;
             settingsLocked = true; lockKnown = false; lockPending = false; lockError = false; lockGeneration++;
             initialized = false; lastJobKey = null; baseError = ''; albumError = ''; errorField = '';
@@ -1141,6 +1240,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             if (node('.resetDialog').open) node('.resetDialog').close();
             node('.resetVerification').checked = false;
             if (node('.albumDeleteDialog').open) node('.albumDeleteDialog').close();
+            if (node('.imageRiskRequiredDialog').open) node('.imageRiskRequiredDialog').close();
             node('.albumDeleteVerification').checked = false; deletingAlbum = null;
         };
     }
