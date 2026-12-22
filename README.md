@@ -30,7 +30,7 @@ This exposure was confirmed on a test server. HTTPS or a standard reverse proxy 
 2. In Immich, open **Account Settings > API Keys** and create a read-only key with `album.read`, `asset.read`, `asset.view` and `asset.download` permissions. Names may vary by Immich version; do not grant write permissions.
 3. Unlock the plugin settings and save the Immich server URL (without `/api`) and API key. Use HTTPS where available.
 4. Acknowledge the cached-image warning, then select albums and modes. For Export, choose a dedicated directory writable by Emby. Configure Immich Gallery access in Emby.
-5. Save and follow the **Initial setup checklist**. Use section **Guidance** and field help as needed; saving locks settings again.
+5. Save and follow the **Setup Checklist**. Use section **Guidance** and field help as needed; saving locks settings again.
 6. Refresh each selected channel, or use **Refresh Both** to run Export and then Direct.
 
 Export and Refresh Both are hidden until an Export output directory is saved;

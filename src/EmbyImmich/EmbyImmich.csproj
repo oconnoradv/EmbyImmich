@@ -3,7 +3,7 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>1.2.24</Version>
+    <Version>1.2.25</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="mediabrowser.server.core" Version="4.11.0.24-beta" />

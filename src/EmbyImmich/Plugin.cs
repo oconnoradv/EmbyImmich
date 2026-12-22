@@ -158,7 +158,6 @@ namespace EmbyImmich
                     IsMainConfigPage = true,
                     EnableInMainMenu = true,
                     EnableInUserMenu = false,
-                    MenuSection = "advanced",
                     MenuIcon = ReadMenuIcon()
                 },
                 new PluginPageInfo

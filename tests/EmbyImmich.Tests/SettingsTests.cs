@@ -415,15 +415,23 @@ namespace EmbyImmich.Tests
             Assert.Contains(pages, page => page.Name == "embyimmichjsv24");
             using (var stream = typeof(Plugin).Assembly.GetManifestResourceStream("EmbyImmich.Configuration.configPage.html"))
             using (var reader = new StreamReader(stream))
-                Assert.Contains("data-controller=\"__plugin/embyimmichjsv24\"", reader.ReadToEnd());
+            {
+                var html = reader.ReadToEnd();
+                Assert.Contains("data-controller=\"__plugin/embyimmichjsv24\"", html);
+                Assert.Contains("aria-label=\"Setup Checklist\"><h3>Setup Checklist</h3>", html);
+            }
         }
 
         [Fact]
         public void PluginAndAdvancedMenuDisplayImmich()
         {
             var plugin = (Plugin)RuntimeHelpers.GetUninitializedObject(typeof(Plugin));
+            var mainPage = plugin.GetPages().Single(page => page.IsMainConfigPage);
             Assert.Equal("Immich", plugin.Name);
-            Assert.Equal("Immich", plugin.GetPages().Single(page => page.IsMainConfigPage).DisplayName);
+            Assert.Equal("Immich", mainPage.DisplayName);
+            Assert.True(mainPage.EnableInMainMenu);
+            Assert.Equal(new MediaBrowser.Model.Plugins.PluginPageInfo().MenuSection, mainPage.MenuSection);
+            Assert.NotEqual("advanced", mainPage.MenuSection);
             Assert.DoesNotContain(plugin.GetPages(), page => page.EnableInUserMenu || page.Name.StartsWith("myimmichphotos", StringComparison.OrdinalIgnoreCase));
             Assert.Equal(new Guid("e8119f7d-e727-4af7-b5ec-2ad732125d76"), plugin.Id);
         }
