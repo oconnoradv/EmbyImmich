@@ -240,11 +240,12 @@ namespace EmbyImmich.Tests
         [Fact]
         public void CatalogUsesOnlyPluginConfigurationPath()
         {
+            var configurationPath = Path.Combine(Path.GetTempPath(), "Emby", "config", "plugins");
             var paths = Stub<IApplicationPaths>.Create((method, _) =>
-                method.Name == "get_PluginConfigurationsPath" ? @"C:\Emby\config\plugins" :
+                method.Name == "get_PluginConfigurationsPath" ? configurationPath :
                 throw new InvalidOperationException(method.Name));
 
-            Assert.Equal(Path.Combine(@"C:\Emby\config\plugins", "EmbyImmich", "DirectCatalog"),
+            Assert.Equal(Path.Combine(configurationPath, "EmbyImmich", "DirectCatalog"),
                 DirectCatalog.GetRoot(paths));
         }
     }

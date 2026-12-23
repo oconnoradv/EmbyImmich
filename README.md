@@ -115,7 +115,10 @@ Export-directory notice.
 
 SDK stubs and browser harnesses do not replace live Emby database, client or screen-reader checks.
 
-Run the automated tests with the .NET 8 SDK:
+See [Pre-release checks](docs/ReleaseChecks.md) for CI coverage and required
+manual host, accessibility, artifact, and release-evidence checks.
+
+Run the automated tests with a supported .NET SDK (currently .NET 10):
 
 ```powershell
 dotnet test tests\EmbyImmich.Tests\EmbyImmich.Tests.csproj -c Release
@@ -123,7 +126,7 @@ dotnet test tests\EmbyImmich.Tests\EmbyImmich.Tests.csproj -c Release
 
 ## Build
 
-Build with the .NET 8 SDK:
+Build with a supported .NET SDK:
 
 ```powershell
 dotnet build src\EmbyImmich\EmbyImmich.csproj -c Release
